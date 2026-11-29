@@ -17,6 +17,16 @@
     <button data-view="calibration">Kalibrierung</button>
     <button data-view="settings">Einstellungen</button>
   </nav>
+  <div class="switches">
+    <div class="seg" id="seg-mode" role="group" aria-label="Druckmodus" title="Druckmodus: bestimmt den Drucker">
+      <button data-mode="normal">Normal <small>Inkjet</small></button>
+      <button data-mode="foil">Folieren <small>Laser</small></button>
+    </div>
+    <div class="seg" id="seg-spacing" role="group" aria-label="Kartenabstand" title="Abstand zwischen den Karten (gilt für alle Projekte)">
+      <button data-spacing="seamless"></button>
+      <button data-spacing="max"></button>
+    </div>
+  </div>
   <div class="status">
     <span id="pill-calib" class="pill" title="Aktives Kalibrierprofil"></span>
     <span id="pill-printer" class="pill" title="Druckerstatus"></span>
@@ -142,6 +152,13 @@
           <h2>Standard beim Hochladen</h2>
           <div id="settings-upload"></div>
           <button class="btn primary" data-action="settings-save-upload">Speichern</button>
+        </div>
+        <div class="card-box">
+          <h2>Konfiguration exportieren</h2>
+          <p class="hint">Gibt die komplette Konfiguration aus der Oberfläche als JSON aus (Layout-Standard, Upload-Standard,
+            Druckoptionen und Kalibrierprofile beider Drucker, Druckmodus, Abstand, Ansicht). Diesen Text an Claude geben,
+            um ihn als Standard (<code>app/mtgprint/defaults.json</code>) zu hinterlegen.</p>
+          <button class="btn primary" data-action="config-export">Konfiguration anzeigen…</button>
         </div>
         <div class="card-box" id="settings-info"></div>
       </div>

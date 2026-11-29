@@ -270,6 +270,46 @@ def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | Non
 # ---------------------------------------------------------------------------
 # Kalibrierseite
 # ---------------------------------------------------------------------------
+EDGE_OVERSHOOT_MM = 5.0   # Linien ragen so weit über das Blatt hinaus (werden vom Drucker abgeschnitten)
+EDGE_SCALE_MM = 10        # Länge der Randskalen (mm ab Blattkante)
+
+
+def _edge_scales(pg: Page, pw: float, ph: float) -> None:
+    """Randskalen an allen vier Kanten: mm-Striche ab Blattkante (0) nach innen.
+
+    Die Skalenlinie läuft bis über die Kante. Am Ausdruck sieht man am ersten
+    sichtbaren Strich bzw. am Ende der Linie, wie nah der Drucker an den Rand druckt.
+    """
+    n, out_ = EDGE_SCALE_MM, EDGE_OVERSHOOT_MM
+    tx, ly = round(pw * 0.72, 1), round(ph * 0.62, 1)  # abseits der Beschriftungen
+
+    def tick(i):  # Strichlänge je mm
+        return 3.0 if i % 5 == 0 else 1.6
+
+    # oben / unten: Linie senkrecht zur Kante, Striche waagerecht
+    for top in (True, False):
+        y_edge = 0.0 if top else ph
+        sgn = 1 if top else -1
+        pg.line(tx, y_edge - sgn * out_, tx, y_edge + sgn * n, 0.15)
+        for i in range(0, n + 1):
+            y = y_edge + sgn * i
+            pg.line(tx - tick(i), y, tx + tick(i), y, 0.1)
+            if i and i % 5 == 0:
+                pg.text(tx + 3.6, y + 1.0, str(i), 4.5, "#333333")
+        pg.text(tx - 3.6, y_edge + sgn * (n - 1) + 1.0, "Rand (mm)", 4.5, "#555555", align="right")
+    # links / rechts: Linie waagerecht, Striche senkrecht
+    for left in (True, False):
+        x_edge = 0.0 if left else pw
+        sgn = 1 if left else -1
+        pg.line(x_edge - sgn * out_, ly, x_edge + sgn * n, ly, 0.15)
+        for i in range(0, n + 1):
+            x = x_edge + sgn * i
+            pg.line(x, ly - tick(i), x, ly + tick(i), 0.1)
+            if i and i % 5 == 0:
+                pg.text(x, ly + 5.6, str(i), 4.5, "#333333", align="center")
+        pg.text(x_edge + sgn * n / 2, ly - 3.8, "Rand (mm)", 4.5, "#555555", align="center")
+
+
 def build_calibration_pdf(out: Path, profile: dict | None, paper: str = "A4", borderless: bool = False) -> None:
     layout = normalize_layout({"paper": paper, "borderless": borderless})
     geo = geometry(layout)
@@ -281,12 +321,15 @@ def build_calibration_pdf(out: Path, profile: dict | None, paper: str = "A4", bo
     _begin_page(c, geo, profile)
 
     lw = 0.15
-    edge = 5 if small else 8
-    # Messlinien (über fast das ganze Blatt)
-    pg.line(ref["A"], edge, ref["A"], ph - edge, lw)
-    pg.line(ref["B"], edge, ref["B"], ph - edge, lw)
-    pg.line(edge, ref["C"], pw - edge, ref["C"], lw)
-    pg.line(edge, ref["D"], pw - edge, ref["D"], lw)
+    # Messlinien bis über die Blattkante hinaus: wo sie auf dem Ausdruck enden, beginnt der
+    # nicht bedruckbare Rand des Druckers. Der Überstand sorgt dafür, dass sie
+    # auch mit aktiver Kalibrier-Korrektur (Versatz/Maßstab) bis an die Kante reichen.
+    out_ = EDGE_OVERSHOOT_MM
+    pg.line(ref["A"], -out_, ref["A"], ph + out_, lw)
+    pg.line(ref["B"], -out_, ref["B"], ph + out_, lw)
+    pg.line(-out_, ref["C"], pw + out_, ref["C"], lw)
+    pg.line(-out_, ref["D"], pw + out_, ref["D"], lw)
+    _edge_scales(pg, pw, ph)
     ys = (45, ph / 2, ph - 45) if not small else (ref["C"] + 12, ref["D"] - 8)
     xs = (45, pw / 2, pw - 45) if not small else (pw / 2 - 10,)
     for name, x in (("A", ref["A"]), ("B", ref["B"])):
@@ -343,6 +386,8 @@ def build_calibration_pdf(out: Path, profile: dict | None, paper: str = "A4", bo
             ("3. Am besten jede Linie an zwei Stellen messen und den Mittelwert nehmen.", 8, "Helvetica"),
             ("4. Werte in der Web-Oberfläche unter 'Kalibrierung' eintragen und speichern.", 8, "Helvetica"),
             ("5. Danach die Probeschnitt-Seite drucken, schneiden und mit einer echten Karte vergleichen.", 8, "Helvetica"),
+            ("Rand: Die Linien und die Skalen 'Rand (mm)' laufen bis zur Blattkante. Wo sie enden,", 8, "Helvetica"),
+            ("     beginnt der nicht bedruckbare Rand – an der Skala direkt ablesbar (Striche = 1 mm).", 8, "Helvetica"),
         ]
         for txt, size, font in lines:
             pg.text(26, ty, txt, size, font=font, max_w=160)

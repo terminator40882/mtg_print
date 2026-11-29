@@ -10,17 +10,18 @@ mit **Photo Paper Plus Glossy II** und hoher Druckqualität.
   Schnittlinie abgeschnitten und **nur an den Außenkanten** stehen gelassen – kleine
   Ungenauigkeiten beim äußeren Schnitt erzeugen so keinen weißen Blitzer.
 - Druck **treiberlos** (IPP Everywhere / AirPrint) direkt aus der Web-Oberfläche,
-  Drucker-IP kommt aus der `.env`.
+  Drucker-IPs kommen aus der `.env`. Zwei Drucker: **Inkjet** (Canon G650, normales Drucken)
+  und **Laserdrucker** (Folieren) – umschaltbar oben in der Navbar.
 - Eingebaute **Kalibrierung** (Versatz + Maßstab je Achse) mit Messseite und Probeschnitt.
 
 ## Schnellstart
 
 ```bash
-cp .env.example .env        # PRINTER_IP eintragen (am besten feste IP im Router vergeben)
+cp .env.example .env        # PRINTER_IP (Inkjet) und LASER_PRINTER_IP eintragen (feste IPs im Router vergeben)
 docker compose up -d --build
 ```
 
-Danach **http://localhost:8080** öffnen (bzw. `http://<server-ip>:8080`).
+Danach **http://localhost:8087** öffnen (bzw. `http://<server-ip>:8087`).
 
 Alle Daten (Kartenbilder, Projekte, Kalibrierung, erzeugte PDFs) liegen in `./data`.
 
@@ -36,8 +37,8 @@ app/
   tests/               # pytest
 ```
 
-Im Container läuft ein lokales CUPS. Beim Start wird automatisch eine treiberlose
-Queue angelegt (`lpadmin -m everywhere` gegen `ipp://PRINTER_IP:631/ipp/print`).
+Im Container läuft ein lokales CUPS. Beim Start wird für jeden konfigurierten Drucker automatisch
+eine treiberlose Queue angelegt (`lpadmin -m everywhere` gegen `ipp://<IP>:631/ipp/print`).
 CUPS liest dabei alle Fähigkeiten des Druckers aus (Papiertypen, Qualität, Zufuhr).
 Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig erneut
 (oder Button *Drucker → Queue neu einrichten*).
@@ -46,16 +47,53 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `PRINTER_IP` | – | IP des G650 |
+| `PRINTER_IP` | `192.168.1.130` | IP des Inkjet (G650) |
 | `PRINTER_URI` | – | optional komplette URI, überschreibt `PRINTER_IP` |
-| `APP_PORT` | `8080` | Port der Web-Oberfläche |
+| `LASER_PRINTER_IP` | `192.168.2.51` | IP des Laserdruckers (Folieren) |
+| `LASER_PRINTER_URI` | – | optional komplette URI, überschreibt `LASER_PRINTER_IP` |
+| `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
+| `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
+| `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, im Druckdialog gesperrt); `color` = Farbe erlauben |
+| `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
 | `PRINT_INPUT_SLOT` | `auto` | Papierzufuhr, `auto` = Druckerstandard |
-| `PRINTER_QUEUE` | `Canon_G650` | Name der CUPS-Queue |
+| `PRINTER_QUEUE` | `Canon_G650` | Name der CUPS-Queue des Inkjet |
 
-Alle Druckoptionen lassen sich zusätzlich in der Oberfläche unter **Drucker** überschreiben;
-dort werden auch die tatsächlich vom Drucker gemeldeten Papiertypen angezeigt.
+Alle Druckoptionen lassen sich zusätzlich in der Oberfläche unter **Drucker** überschreiben
+(je Drucker getrennt gespeichert); dort werden auch die tatsächlich vom Drucker gemeldeten
+Papiertypen angezeigt.
+
+## Navbar: Druckmodus und Abstand
+
+**Druckmodus – Normal / Folieren:** *Normal* druckt auf dem **Inkjet**, *Folieren* auf dem
+**Laserdrucker**. Der Modus bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
+Kalibrierseite, Probeschnitt, Reiter *Drucker* (Status, Optionen, Aufträge, Diagnose) und
+Reiter *Kalibrierung*. Jeder Drucker hat **eigene Kalibrierprofile** und ein eigenes aktives
+Profil – den Laserdrucker also genauso kalibrieren wie den Inkjet (im Modus *Folieren*).
+Im Folieren-Modus ist der Umschalter gelb und die Navbar gelb unterstrichen.
+
+**Abstand – Nahtlos / Maximaler Abstand:** gilt **global für alle Projekte** (Vorschau, PDF,
+Druck, Probeschnitt).
+
+- *Nahtlos*: Karten stoßen aneinander (A4: 8 Schnitte).
+- *Maximaler Abstand*: Das Blatt wird in Spalten × Zeilen **gleich große Felder** geteilt, jede
+  Karte sitzt mittig in ihrem Feld – schneidet man das Blatt gleichmäßig, hat jede Karte rundum
+  gleich viel Platz. A4 3 × 3: Felder 70 × 99 mm, zwischen den Karten 7 / 11 mm, zum Blattrand
+  3,5 / 5,5 mm. Die Kartenzahl pro Seite bleibt gleich.
+
+Hinweis: Bei „Maximaler Abstand“ liegen die Karten auf A4 seitlich nur 3,5 mm vom Blattrand.
+Der Inkjet schafft das (3,4 mm), beim Laserdrucker (≈ 4,2 mm Rand) warnt der Editor, dass die
+Karten in den nicht bedruckbaren Rand reichen.
+
+## Konfiguration exportieren / als Standard hinterlegen
+
+*Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
+Konfiguration als JSON (Standard-Layout, Upload-Standard, Druckoptionen und Kalibrierprofile
+beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Ansicht) – zum Kopieren
+oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
+`_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
+Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
 
 > **Wichtig:** Gedruckt wird immer auf **A4 (nicht randlos)** und **ohne Skalierung**.
 > Randlosdruck vergrößert das Bild beim Canon um einige Prozent und würde die Kartengröße
@@ -134,7 +172,11 @@ Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus
    Die App berechnet Versatz und Maßstab je Achse und korrigiert ab dann jede Seite.
 4. Erneut drucken und messen verfeinert das Ergebnis (die Messung wird mit der aktiven
    Korrektur verrechnet). Feinjustage per ±-Buttons ist ebenfalls möglich.
-5. **Probeschnitt** drucken: farbige 63 × 88-mm-Felder mit Schnittmarken und einem
+5. **Rand prüfen:** Die Messlinien und die vier Skalen „Rand (mm)“ (je eine pro Kante, Striche
+   im 1-mm-Abstand ab Blattkante) laufen bis an den Papierrand. Wo sie auf dem Ausdruck enden,
+   beginnt der nicht bedruckbare Rand des Druckers – so sieht man je Kante, wie nah er an den
+   Rand druckt (für Inkjet und Laserdrucker getrennt).
+6. **Probeschnitt** drucken: farbige 63 × 88-mm-Felder mit Schnittmarken und einem
    Innenrahmen 3 mm vom Rand. Nach 8 Schnitten muss jede Karte exakt so groß wie eine
    echte Karte sein, der Innenrahmen überall 3 mm Abstand haben und kein Streifen der
    Nachbarfarbe sichtbar sein.
@@ -144,7 +186,7 @@ Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus
 ```bash
 cd app
 pip install -r requirements.txt pytest httpx pymupdf
-DATA_DIR=./data-dev uvicorn mtgprint.main:app --reload --port 8080
+DATA_DIR=./data-dev uvicorn mtgprint.main:app --reload --port 8087
 python -m pytest -q
 ```
 
@@ -155,6 +197,8 @@ Ohne Docker funktioniert alles außer dem Drucken (dafür braucht es CUPS).
 - **„Queue konnte nicht angelegt werden“** – Drucker an? IP korrekt? Im G650-Menü muss
   das WLAN/LAN aktiv sein; IPP läuft auf Port 631. Test aus dem Container:
   `docker compose exec mtg-print sh -c 'ipptool -tv ipp://$PRINTER_IP/ipp/print get-printer-attributes.test'`
+  (Laserdrucker: `$LASER_PRINTER_IP`). Unterstützt der Laserdrucker kein IPP Everywhere/AirPrint
+  unter `/ipp/print`, die passende URI über `LASER_PRINTER_URI` setzen.
 - **Karten zu groß/klein** – Kalibrierung durchführen; sicherstellen, dass nicht randlos gedruckt wird.
 - **Seite nur teilweise gedruckt (bricht mitten auf dem Blatt ab):** Das PDF ist dann
   vollständig, aber die Übertragung zum Drucker ist abgerissen. Unter *Drucker →

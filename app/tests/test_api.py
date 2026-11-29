@@ -51,3 +51,16 @@ def test_upload_place_pdf_flow():
         # Drucken ohne konfigurierten Drucker -> sauberer Fehler, kein Crash
         r = c.post(f"/api/projects/{pid}/print", json={})
         assert r.status_code == 503 and "Drucker" in r.json()["detail"]
+
+
+def test_index_links_assets_with_content_hash():
+    """Nach einem Update darf der Browser kein altes app.js aus dem Cache nehmen."""
+    import re
+    with TestClient(app) as c:
+        r = c.get("/")
+        assert r.headers["cache-control"] == "no-cache"
+        js = re.search(r'src="(/static/app\.js\?v=[0-9a-f]{10})"', r.text)
+        css = re.search(r'href="(/static/style\.css\?v=[0-9a-f]{10})"', r.text)
+        assert js and css
+        a = c.get(js.group(1))
+        assert a.status_code == 200 and a.headers["cache-control"] == "no-cache"

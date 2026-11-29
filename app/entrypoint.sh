@@ -17,11 +17,18 @@ until lpstat -r >/dev/null 2>&1 || [ $i -ge 40 ]; do
 done
 
 if [ -n "$PRINTER_URI" ]; then
-  echo "Drucker: $PRINTER_URI"
+  echo "Inkjet: $PRINTER_URI"
 elif [ -n "$PRINTER_IP" ]; then
-  echo "Drucker: ipp://$PRINTER_IP:631/ipp/print"
+  echo "Inkjet: ipp://$PRINTER_IP:631/ipp/print"
 else
-  echo "WARNUNG: PRINTER_IP ist nicht gesetzt – PDF-Erzeugung funktioniert, Drucken nicht."
+  echo "WARNUNG: PRINTER_IP ist nicht gesetzt – PDF-Erzeugung funktioniert, normales Drucken nicht."
+fi
+if [ -n "$LASER_PRINTER_URI" ]; then
+  echo "Laserdrucker: $LASER_PRINTER_URI"
+elif [ -n "$LASER_PRINTER_IP" ]; then
+  echo "Laserdrucker: ipp://$LASER_PRINTER_IP:631/ipp/print"
+else
+  echo "Hinweis: LASER_PRINTER_IP ist nicht gesetzt – Folieren (Laserdrucker) ist deaktiviert."
 fi
 
-exec uvicorn mtgprint.main:app --host 0.0.0.0 --port "${APP_INTERNAL_PORT:-8080}" --proxy-headers
+exec uvicorn mtgprint.main:app --host 0.0.0.0 --port "${APP_INTERNAL_PORT:-8087}" --proxy-headers

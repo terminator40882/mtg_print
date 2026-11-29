@@ -14,25 +14,27 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage
-from .layout import PRESETS, geometry, normalize_layout, paper_key, reflow, slots_per_page
+from .layout import PRESETS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("mtgprint")
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_ZIP_BYTES = 4 * 1024 ** 3
+DETECT_V = 5  # erhöhen, wenn sich die Bleed-Erkennung ändert -> Karten werden neu analysiert
+UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners")
+_upload_lock = threading.Lock()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
-    if printer.configured():
-        threading.Thread(target=printer.setup_loop, daemon=True, name="printer-setup").start()
+    printer.start_setup_threads()
     yield
 
 
@@ -58,12 +60,35 @@ async def _runtime_error(_, exc):
 # ---------------------------------------------------------------------------
 # Allgemein
 # ---------------------------------------------------------------------------
+def _pid(value: str | None = None, s: dict | None = None) -> str:
+    """Drucker-ID aus der Anfrage, sonst der Drucker des gespeicherten Druckmodus."""
+    if value in config.PRINTERS:
+        return value
+    return storage.mode_printer(s)
+
+
+def _geometry(layout: dict, s: dict | None = None) -> dict:
+    """Geometrie mit globalem Kartenabstand und den Rändern des aktiven Druckers."""
+    s = s or storage.get_settings()
+    return geometry(storage.effective_layout(layout, s), config.printer_cfg(_pid(None, s))["margins"])
+
+
+def _print_opts(s: dict, pid: str) -> dict:
+    return s["print"]["options_by_printer"].get(pid, {})
+
+
 @app.get("/api/info")
 def info():
     return {
         "version": __version__,
         "printer_configured": printer.configured(),
         "printer_uri": config.printer_uri(),
+        "printers": {pid: {"label": cfg["label"], "kind": cfg["kind"], "uri": config.printer_uri(pid),
+                           "queue": cfg["queue"], "configured": printer.configured(pid)}
+                     for pid, cfg in config.PRINTERS.items()},
+        "modes": config.MODES,
+        "mode_labels": config.MODE_LABELS,
+        "spacing_modes": SPACING_MODES,
         "bleed_modes": imaging.BLEED_MODES,
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
@@ -85,7 +110,22 @@ def patch_settings(patch: dict = Body(...)):
 
 @app.post("/api/geometry")
 def post_geometry(layout: dict = Body(...)):
-    return geometry(normalize_layout(layout))
+    return _geometry(normalize_layout(layout))
+
+
+@app.get("/api/config/export")
+def config_export():
+    """Komplette Konfiguration aus der Oberfläche – Format von mtgprint/defaults.json."""
+    s = storage.get_settings()
+    out = {k: v for k, v in s.items() if k != "last_project"}
+    out["_meta"] = {
+        "version": __version__,
+        "exported": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "printers": {pid: {"label": cfg["label"], "uri": config.printer_uri(pid), "queue": cfg["queue"]}
+                     for pid, cfg in config.PRINTERS.items()},
+        "hint": "Als Standard hinterlegen: Inhalt (ohne _meta) nach app/mtgprint/defaults.json übernehmen.",
+    }
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +143,7 @@ def _set_detection(card: dict, w: int, h: int) -> None:
     card["detected_convention"] = m["name"]
     card["detected_dpi"] = round(m["dpi"])
     card["detected_mismatch_pct"] = round(m["mismatch"] * 100, 3)
-    card["detect_v"] = 3
+    card["detect_v"] = DETECT_V
 
 
 def _refresh_card(card: dict) -> dict:
@@ -146,9 +186,30 @@ def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
     return _refresh_card(card)
 
 
+def _apply_upload_opts(card: dict, opts: dict) -> bool:
+    """Bereits vorhandenes Bild erneut hochgeladen: gewählte Padding-Einstellungen übernehmen.
+    Gibt True zurück, wenn sich etwas geändert hat (Karte wurde neu aufbereitet)."""
+    with _upload_lock:  # dasselbe Bild kann in einem Upload mehrfach vorkommen
+        return _apply_upload_opts_locked(card, opts)
+
+
+def _apply_upload_opts_locked(card: dict, opts: dict) -> bool:
+    changed = False
+    for k in UPLOAD_BLEED_KEYS:
+        if k == "bleed_mm" and opts.get("bleed_mode") != "custom":
+            continue  # die Breite zählt nur bei "Eigene Breite"
+        if k in opts and card.get(k) != opts[k]:
+            card[k] = opts[k]
+            changed = True
+    if changed:
+        _refresh_card(card)
+    return changed
+
+
 def _ingest(name: str, data: bytes, opts: dict, cards: dict) -> tuple[dict, bool]:
     digest = hashlib.sha1(data).hexdigest()[:16]
     if digest in cards:
+        _apply_upload_opts(cards[digest], opts)
         return cards[digest], False
     card = _build_card(name, data, opts, digest)
     cards[digest] = card
@@ -157,7 +218,7 @@ def _ingest(name: str, data: bytes, opts: dict, cards: dict) -> tuple[dict, bool
 
 def _place(project: dict, ids: list[str]) -> int:
     """Hängt Karten hinter dem letzten belegten Slot an (absichtliche Lücken bleiben)."""
-    per = slots_per_page(project["layout"])
+    per = slots_per_page(storage.effective_layout(project["layout"]))
     flat = [s for p in project["pages"] for s in p]
     while flat and flat[-1] is None:
         flat.pop()
@@ -169,7 +230,7 @@ def _place(project: dict, ids: list[str]) -> int:
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
-    missing = [c for c in cards.values() if c.get("detect_v") != 3]
+    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))
@@ -193,7 +254,7 @@ def upload_cards(
     opts = {"bleed_mode": bleed_mode, "bleed_mm": bleed_mm, "fill_corners": fill_corners,
             "auto_rotate": auto_rotate}
     cards = storage.get_cards()
-    added, existing, errors, order = [], [], [], []
+    added, existing, updated, errors, order = [], [], [], [], []
 
     pending: list[tuple[str, bytes]] = []
 
@@ -228,7 +289,12 @@ def upload_cards(
         name, data = item
         digest = hashlib.sha1(data).hexdigest()[:16]
         if digest in cards:
-            return name, digest, None, None
+            # vorhandenes Bild: neue Padding-Einstellungen übernehmen (statt still zu ignorieren)
+            try:
+                return name, digest, ("updated" if _apply_upload_opts(cards[digest], opts) else None), None
+            except Exception as e:
+                log.exception("Aktualisieren fehlgeschlagen: %s", name)
+                return name, digest, None, e
         try:
             return name, digest, _build_card(name, data, opts, digest), None
         except Exception as e:
@@ -240,11 +306,13 @@ def upload_cards(
             if err:
                 errors.append(f"{Path(name).name}: {err}")
                 continue
-            if card and digest not in cards:
+            if isinstance(card, dict) and digest not in cards:
                 cards[digest] = card
                 added.append(digest)
             else:
                 existing.append(digest)
+                if card == "updated" and digest not in updated:
+                    updated.append(digest)
             order.append(digest)
     storage.save_cards(cards)
 
@@ -256,7 +324,7 @@ def upload_cards(
             ids.extend([cid] * quantity)
         placed = _place(project, ids)
         storage.save_project(project)
-    return {"added": added, "existing": existing, "errors": errors, "placed": placed}
+    return {"added": added, "existing": existing, "updated": updated, "errors": errors, "placed": placed}
 
 
 @app.patch("/api/cards/{card_id}")
@@ -336,8 +404,12 @@ def card_original(card_id: str):
 # Projekte
 # ---------------------------------------------------------------------------
 def _project_out(p: dict) -> dict:
+    s = storage.get_settings()
     out = dict(p)
-    out["geometry"] = geometry(p["layout"])
+    out["layout"] = storage.effective_layout(p["layout"], s)
+    out["geometry"] = _geometry(p["layout"], s)
+    mg = geometry(apply_spacing(p["layout"], "max"))
+    out["max_gap"] = {"x": mg["gap_x"], "y": mg["gap_y"]}  # für die Anzeige im Umschalter
     return out
 
 
@@ -376,9 +448,9 @@ def put_project(pid: str, payload: dict = Body(...)):
     if "name" in payload:
         p["name"] = str(payload["name"])[:200] or p["name"]
     if "layout" in payload:
-        old_per = slots_per_page(p["layout"])
+        old_per = slots_per_page(storage.effective_layout(p["layout"]))
         p["layout"] = normalize_layout({**p["layout"], **payload["layout"]})
-        new_per = slots_per_page(p["layout"])
+        new_per = slots_per_page(storage.effective_layout(p["layout"]))
         if old_per != new_per and "pages" not in payload:
             p["pages"] = reflow(p["pages"], new_per)
     if "pages" in payload:
@@ -430,14 +502,17 @@ def _cleanup_exports(keep: int = 40):
 def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tuple[Path, dict, dict]:
     p = storage.get_project(pid)
     pages = parse_pages(payload.get("pages"), len(p["pages"]))
+    s = storage.get_settings()
+    printer_id = _pid(payload.get("printer"), s)
     profile = None
     if payload.get("calibrated", True):
-        profile = storage.get_profile(payload.get("profile_id"))
+        profile = storage.get_profile(payload.get("profile_id"), printer_id)
     cards = storage.get_cards()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
-    result = pdfgen.build_project_pdf(p, cards, out, profile, pages, max_dpi=max_dpi)
+    render = {**p, "layout": storage.effective_layout(p["layout"], s)}
+    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi)
     _cleanup_exports()
     return out, result, p
 
@@ -451,20 +526,27 @@ def project_pdf(pid: str, payload: dict = Body(default={})):
 @app.post("/api/projects/{pid}/print")
 def project_print(pid: str, payload: dict = Body(default={})):
     s = storage.get_settings()
+    printer_id = _pid(payload.get("printer"), s)
+    label = config.printer_cfg(printer_id)["label"]
+    if not printer.configured(printer_id):
+        env = "PRINTER_IP" if printer_id == "inkjet" else "LASER_PRINTER_IP"
+        raise RuntimeError(f"Drucker „{label}“ ist nicht konfiguriert – {env} in der .env setzen "
+                           "und den Container neu starten.")
     lay = storage.get_project(pid)["layout"]
-    opts = printer.effective_options(s["print"]["options"], lay["paper"], lay["borderless"])
-    opts = printer.apply_overrides(opts, payload.get("options"))
+    opts = printer.effective_options(_print_opts(s, printer_id), lay["paper"], lay["borderless"], pid=printer_id)
+    opts = printer.apply_overrides(opts, payload.get("options"), pid=printer_id)
     if "PageSize" not in opts:
         raise RuntimeError(f"Der Drucker meldet keine passende Seitengröße für {config.PAPER_LABELS.get(lay['paper'], lay['paper'])}"
                            f"{' (randlos)' if lay['borderless'] else ''}. Bitte im Druckdialog eine Seitengröße wählen.")
     # Bilder direkt auf die Rasterauflösung des Druckers bringen (hochwertiges Lanczos
     # statt Ghostscript-Abtastung, deutlich kleinere Druckdaten)
-    dpi = printer.raster_dpi(opts.get("cupsPrintQuality"))
-    out, result, p = _render_project(pid, payload, max_dpi=dpi)
+    dpi = printer.raster_dpi(opts.get("cupsPrintQuality"), pid=printer_id)
+    out, result, p = _render_project(pid, {**payload, "printer": printer_id}, max_dpi=dpi)
     if result["cards"] == 0:
         raise ValueError("Die ausgewählten Seiten enthalten keine Karten")
-    job = printer.print_pdf(out, opts, payload.get("copies", 1), title=p["name"])
-    return {**result, "job": job, "options": opts, "url": f"/api/exports/{out.name}"}
+    job = printer.print_pdf(out, opts, payload.get("copies", 1), title=p["name"], pid=printer_id)
+    return {**result, "job": job, "options": opts, "printer": printer_id, "printer_label": label,
+            "url": f"/api/exports/{out.name}"}
 
 
 @app.post("/api/projects/{pid}/import-mpcfill")
@@ -509,7 +591,7 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
         seq.extend(slot_map[k] for k in sorted(slot_map))
     ids = [c for c in seq if c]
     if replace:
-        project["pages"] = [[None] * slots_per_page(project["layout"])]
+        project["pages"] = [[None] * slots_per_page(storage.effective_layout(project["layout"]))]
     _place(project, ids)
     project = storage.save_project(project)
     return {"placed": len(ids), "missing": sorted(set(missing)), "downloaded": downloaded,
@@ -532,11 +614,13 @@ def get_export(name: str, download: bool = False):
 # Drucker
 # ---------------------------------------------------------------------------
 @app.get("/api/printer")
-def printer_status(project_id: str = "", paper: str = "", borderless: bool = False):
-    st = printer.status_basic()
-    attrs, err = printer.printer_attributes() if st["configured"] else (None, "")
+def printer_status(project_id: str = "", paper: str = "", borderless: bool = False, printer_id: str = Query("", alias="printer")):
     s = storage.get_settings()
-    opts = printer.ppd_options() if st["queue_ready"] else []
+    pid = _pid(printer_id, s)
+    st = printer.status_basic(pid)
+    attrs, err = printer.printer_attributes(pid) if st["configured"] else (None, "")
+    opts = printer.ppd_options(pid) if st["queue_ready"] else []
+    saved = _print_opts(s, pid)
     if project_id:
         lay = storage.get_project(project_id)["layout"]
         paper, borderless = lay["paper"], lay["borderless"]
@@ -545,52 +629,54 @@ def printer_status(project_id: str = "", paper: str = "", borderless: bool = Fal
         **st,
         "attributes": attrs,
         "attributes_error": err,
-        "queue_state": printer.queue_state() if st["queue_ready"] else "",
+        "queue_state": printer.queue_state(pid) if st["queue_ready"] else "",
         "options": opts,
-        "recommended": printer.recommended_options(opts, paper, borderless) if opts else {},
-        "effective": printer.effective_options(s["print"]["options"], paper, borderless) if opts else {},
+        "recommended": printer.recommended_options(opts, paper, borderless, pid=pid) if opts else {},
+        "effective": printer.effective_options(saved, paper, borderless, pid=pid) if opts else {},
         "paper": paper, "borderless": borderless,
-        "paper_check": printer.paper_check(paper) if st["configured"] else None,
-        "page_sizes": printer.ppd_page_sizes() if opts else [],
-        "saved": s["print"]["options"],
+        "paper_check": printer.paper_check(paper, pid) if st["configured"] else None,
+        "page_sizes": printer.ppd_page_sizes(pid) if opts else [],
+        "saved": saved,
         "raster_dpi": printer.raster_dpi(
-            printer.effective_options(s["print"]["options"]).get("cupsPrintQuality")) if opts else None,
+            printer.effective_options(saved, pid=pid).get("cupsPrintQuality"), pid=pid) if opts else None,
     }
 
 
 @app.post("/api/printer/setup")
-def printer_setup():
-    return printer.setup_queue(force=True)
+def printer_setup(printer_id: str = Query("", alias="printer")):
+    return printer.setup_queue(_pid(printer_id), force=True)
 
 
 @app.post("/api/printer/options")
 def printer_options(payload: dict = Body(...)):
     s = storage.get_settings()
-    s["print"]["options"] = {k: str(v) for k, v in (payload.get("options") or {}).items()}
+    pid = _pid(payload.get("printer"), s)
+    s["print"]["options_by_printer"][pid] = {k: str(v) for k, v in (payload.get("options") or {}).items()}
     storage.save_settings(s)
-    return {"effective": printer.effective_options(s["print"]["options"])}
+    return {"printer": pid, "effective": printer.effective_options(s["print"]["options_by_printer"][pid], pid=pid)}
 
 
 @app.get("/api/printer/jobs")
-def printer_jobs():
-    return printer.jobs()
+def printer_jobs(printer_id: str = Query("", alias="printer")):
+    return printer.jobs(pid=_pid(printer_id))
 
 
 @app.get("/api/printer/diagnostics")
-def printer_diagnostics():
+def printer_diagnostics(printer_id: str = Query("", alias="printer")):
     """Alles, was zur Fehlersuche nötig ist, in einem Block (zum Kopieren)."""
-    st = printer.status_basic()
-    attrs, err = printer.printer_attributes(max_age=0) if st["configured"] else (None, "")
     s = storage.get_settings()
+    pid = _pid(printer_id, s)
+    st = printer.status_basic(pid)
+    attrs, err = printer.printer_attributes(pid, max_age=0) if st["configured"] else (None, "")
     return {
         "status": st,
         "attributes": attrs,
         "attributes_error": err,
-        "queue_state": printer.queue_state(),
-        "effective_options": printer.effective_options(s["print"]["options"]) if st["queue_ready"] else {},
-        "ppd_page_sizes": printer.ppd_page_sizes(),
-        "paper_check_13x18": printer.paper_check("13x18") if st["configured"] else None,
-        "jobs": printer.jobs(limit=5),
+        "queue_state": printer.queue_state(pid),
+        "effective_options": printer.effective_options(_print_opts(s, pid), pid=pid) if st["queue_ready"] else {},
+        "ppd_page_sizes": printer.ppd_page_sizes(pid),
+        "paper_check_13x18": printer.paper_check("13x18", pid) if st["configured"] else None,
+        "jobs": printer.jobs(limit=5, pid=pid),
         "cups_log": printer.cups_log(250),
     }
 
@@ -602,20 +688,26 @@ def printer_cancel(job_id: str):
 
 
 @app.post("/api/printer/jobs/cancel-all")
-def printer_cancel_all():
-    printer.cancel_all()
+def printer_cancel_all(printer_id: str = Query("", alias="printer")):
+    printer.cancel_all(_pid(printer_id))
     return {"ok": True}
 
 
 # ---------------------------------------------------------------------------
 # Kalibrierung
 # ---------------------------------------------------------------------------
+def _profile_belongs(p: dict, pid: str) -> bool:
+    return p["id"] == "default" or p.get("printer", "inkjet") == pid
+
+
 @app.get("/api/calibration")
-def calibration_info():
+def calibration_info(printer_id: str = Query("", alias="printer")):
     s = storage.get_settings()
+    pid = _pid(printer_id, s)
     return {
-        "profiles": [{**p, "description": calibration.describe(p)} for p in s["profiles"]],
-        "active": s["active_profile"],
+        "printer": pid,
+        "profiles": [{**p, "description": calibration.describe(p)} for p in s["profiles"] if _profile_belongs(p, pid)],
+        "active": s["active_profile"].get(pid, "default"),
         "ref": calibration.REF,
         "refs": {pk: calibration.ref_for(pk) for pk in config.PAPER_SIZES_MM},
     }
@@ -624,13 +716,15 @@ def calibration_info():
 @app.post("/api/calibration/profiles")
 def calibration_new(payload: dict = Body(default={})):
     s = storage.get_settings()
+    pid = _pid(payload.get("printer"), s)
     base = None
     if payload.get("copy_from"):
         base = next((p for p in s["profiles"] if p["id"] == payload["copy_from"]), None)
     p = calibration.new_profile(payload.get("name", ""), base)
+    p["printer"] = pid
     s["profiles"].append(p)
     if payload.get("activate", True):
-        s["active_profile"] = p["id"]
+        s["active_profile"][pid] = p["id"]
     storage.save_settings(s)
     return p
 
@@ -664,8 +758,9 @@ def calibration_delete(prof_id: str):
         raise ValueError("Das Standardprofil kann nicht gelöscht werden")
     s = storage.get_settings()
     s["profiles"] = [p for p in s["profiles"] if p["id"] != prof_id]
-    if s["active_profile"] == prof_id:
-        s["active_profile"] = "default"
+    for pid, active in s["active_profile"].items():
+        if active == prof_id:
+            s["active_profile"][pid] = "default"
     storage.save_settings(s)
     return {"ok": True}
 
@@ -673,11 +768,15 @@ def calibration_delete(prof_id: str):
 @app.post("/api/calibration/active")
 def calibration_active(payload: dict = Body(...)):
     s = storage.get_settings()
-    if not any(p["id"] == payload.get("id") for p in s["profiles"]):
+    pid = _pid(payload.get("printer"), s)
+    prof = next((p for p in s["profiles"] if p["id"] == payload.get("id")), None)
+    if not prof:
         raise KeyError(payload.get("id"))
-    s["active_profile"] = payload["id"]
+    if not _profile_belongs(prof, pid):
+        raise ValueError(f"Das Profil „{prof['name']}“ gehört zu einem anderen Drucker")
+    s["active_profile"][pid] = prof["id"]
     storage.save_settings(s)
-    return {"active": s["active_profile"]}
+    return {"printer": pid, "active": prof["id"]}
 
 
 @app.post("/api/calibration/compute")
@@ -687,51 +786,78 @@ def calibration_compute(payload: dict = Body(...)):
                                       float(payload["c"]), float(payload["d"]), calibration.ref_for(paper))
     base = calibration.DEFAULT_PROFILE
     if payload.get("printed_with_profile", True):
-        base = storage.get_profile(payload.get("profile_id"))
+        base = storage.get_profile(payload.get("profile_id"), _pid(payload.get("printer")))
     total = calibration.combine(base, m)
     return {"measured": m, "result": total, "description": calibration.describe(total)}
 
 
-def _deliver(path: Path, action: str, title: str, paper: str = "A4", borderless: bool = False):
+def _deliver(path: Path, action: str, title: str, paper: str = "A4", borderless: bool = False,
+             pid: str = config.DEFAULT_PRINTER):
     if action == "print":
         s = storage.get_settings()
-        opts = printer.effective_options(s["print"]["options"], paper, borderless)
+        label = config.printer_cfg(pid)["label"]
+        if not printer.configured(pid):
+            raise RuntimeError(f"Drucker „{label}“ ist nicht konfiguriert")
+        opts = printer.effective_options(_print_opts(s, pid), paper, borderless, pid=pid)
         if "PageSize" not in opts:
-            raise RuntimeError(f"Der Drucker meldet keine passende Seitengröße für {paper}"
+            raise RuntimeError(f"Der Drucker „{label}“ meldet keine passende Seitengröße für {paper}"
                                f"{' (randlos)' if borderless else ''}")
-        job = printer.print_pdf(path, opts, 1, title=title)
-        return {"job": job, "url": f"/api/exports/{path.name}", "options": opts}
+        job = printer.print_pdf(path, opts, 1, title=title, pid=pid)
+        return {"job": job, "url": f"/api/exports/{path.name}", "options": opts, "printer": pid}
     return {"url": f"/api/exports/{path.name}"}
 
 
 @app.post("/api/calibration/page")
 def calibration_page(payload: dict = Body(default={})):
-    profile = None if payload.get("uncalibrated") else storage.get_profile(payload.get("profile_id"))
+    pid = _pid(payload.get("printer"))
+    profile = None if payload.get("uncalibrated") else storage.get_profile(payload.get("profile_id"), pid)
     out = config.EXPORTS_DIR / f"Kalibrierseite_{time.strftime('%Y%m%d-%H%M%S')}.pdf"
     paper = payload.get("paper") if payload.get("paper") in config.PAPER_SIZES_MM else "A4"
     borderless = bool(payload.get("borderless"))
     pdfgen.build_calibration_pdf(out, profile, paper, borderless)
-    return _deliver(out, payload.get("action", "pdf"), "Kalibrierseite", paper, borderless)
+    return _deliver(out, payload.get("action", "pdf"), "Kalibrierseite", paper, borderless, pid)
 
 
 @app.post("/api/calibration/cut-test")
 def cut_test(payload: dict = Body(default={})):
-    profile = None if payload.get("uncalibrated") else storage.get_profile(payload.get("profile_id"))
-    layout = storage.get_settings()["default_layout"]
+    s = storage.get_settings()
+    pid = _pid(payload.get("printer"), s)
+    profile = None if payload.get("uncalibrated") else storage.get_profile(payload.get("profile_id"), pid)
+    layout = s["default_layout"]
     if payload.get("project_id"):
         layout = storage.get_project(payload["project_id"])["layout"]
+    layout = storage.effective_layout(layout, s)
     out = config.EXPORTS_DIR / f"Probeschnitt_{time.strftime('%Y%m%d-%H%M%S')}.pdf"
     pdfgen.build_cut_test_pdf(out, layout, profile)
     lay = normalize_layout(layout)
-    return _deliver(out, payload.get("action", "pdf"), "Probeschnitt", lay["paper"], lay["borderless"])
+    return _deliver(out, payload.get("action", "pdf"), "Probeschnitt", lay["paper"], lay["borderless"], pid)
 
 
 # ---------------------------------------------------------------------------
 # Statische Oberfläche
 # ---------------------------------------------------------------------------
+def _asset_version(name: str) -> str:
+    """Kurzer Hash des Dateiinhalts – ändert sich mit jedem Update der Datei."""
+    return hashlib.sha1((STATIC_DIR / name).read_bytes()).hexdigest()[:10]
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    # app.js / style.css mit Inhalts-Hash verlinken: Nach einem Update lädt der Browser
+    # garantiert die neuen Dateien statt einer veralteten Version aus dem Cache.
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("app.js", "style.css"):
+        html = html.replace(f'"/static/{name}"', f'"/static/{name}?v={_asset_version(name)}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+class _RevalidatingStaticFiles(StaticFiles):
+    """Statische Dateien immer beim Server nachfragen (ETag), nie blind aus dem Cache."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+app.mount("/static", _RevalidatingStaticFiles(directory=STATIC_DIR), name="static")

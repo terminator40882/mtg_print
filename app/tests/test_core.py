@@ -1,5 +1,6 @@
 import io
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -41,6 +42,18 @@ def test_auto_detect():
     assert imaging.suggest_mode(822, 1122) == "mpc"
     assert imaging.suggest_mode(745, 1040) == "none"
     assert imaging.bleed_fractions("auto", 745, 1040) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("w,h", [(745, 1040), (672, 936), (1490, 2080), (488, 680), (750, 1050)])
+def test_mpc_mode_detects_images_without_padding(w, h):
+    """Bilder ohne Padding (Scryfall & Co.) dürfen im MPC-Modus nicht um 0,12" beschnitten werden."""
+    assert imaging.bleed_fractions("mpc", w, h) == (0.0, 0.0)
+    assert imaging.bleed_fractions("mpc", h, w) == (0.0, 0.0)  # quer
+
+
+def test_mpc_mode_unknown_format_falls_back_to_template():
+    fx, _ = imaging.bleed_fractions("mpc", 800, 1000)  # passt zu nichts
+    assert fx == pytest.approx(0.12 / 2.74, rel=1e-6)
 
 
 @pytest.mark.parametrize("w,h,name,bleed_px", [
@@ -215,3 +228,59 @@ def test_13x18_pdfs(tmp_path):
     pdfgen.build_calibration_pdf(tmp_path / "cal.pdf", None, "13x18", True)
     pdfgen.build_cut_test_pdf(tmp_path / "cut.pdf", layout.PRESETS["13x18"]["layout"], None)
     assert calibration.ref_for("13x18") == {"A": 15.0, "B": 112.0, "C": 15.0, "D": 162.8}
+
+
+def _rounded_card(bg, frame=(0, 0, 0), w=745, h=1040, r=35):
+    from PIL import ImageDraw
+    im = Image.new("RGB", (w, h), bg)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], r, fill=frame)
+    d.rectangle([30, 30, w - 31, h - 31], fill=(0, 0, 255))
+    return im
+
+
+@pytest.mark.parametrize("bg,frame", [((255, 255, 255), (0, 0, 0)), ((200, 200, 200), (0, 0, 0)),
+                                      ((0, 0, 0), (250, 250, 250))])
+def test_baked_round_corners_get_border_color(tmp_path, bg, frame):
+    """Scryfall-JPGs: Hintergrund außerhalb der Rundung wird mit der Randfarbe gefüllt."""
+    p = tmp_path / "c.jpg"
+    _rounded_card(bg, frame).save(p, "JPEG", quality=92)
+    r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": True})
+    w, h = r.image.size
+    px = round(r.fx * w)
+    for x, y in ((px + 1, px + 1), (w - px - 2, px + 1), (px + 1, h - px - 2), (w - px - 2, h - px - 2), (1, 1)):
+        assert max(abs(a - b) for a, b in zip(r.image.getpixel((x, y)), frame)) < 30
+    assert r.image.getpixel((px + 100, px + 100))[2] > 200  # Bildinhalt bleibt
+    # abschaltbar
+    r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": False})
+    assert max(abs(a - b) for a, b in zip(r.image.getpixel((px + 1, px + 1)), bg)) < 30
+
+
+def test_corner_fill_leaves_image_content_alone(tmp_path):
+    rng = np.random.default_rng(1)
+    noise = Image.fromarray(rng.integers(0, 255, (1040, 745, 3), dtype=np.uint8))
+    p = tmp_path / "n.png"
+    noise.save(p)
+    r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": True})
+    px = round(r.fx * r.image.size[0])
+    assert np.array_equal(np.asarray(r.image.crop((px, px, px + 745, px + 1040))), np.asarray(noise))
+
+
+def test_max_spacing_divides_paper_into_equal_fields():
+    """Maximaler Abstand: A4 in 3×3 Felder à 70×99 mm, Karte mittig je Feld."""
+    g = layout.geometry(layout.apply_spacing({}, "max"))
+    assert (g["cols"], g["rows"]) == (3, 3)
+    assert (g["gap_x"], g["gap_y"]) == (7.0, 11.0)
+    xs = sorted({s["x"] for s in g["slots"]})
+    ys = sorted({s["y"] for s in g["slots"]})
+    assert xs == pytest.approx([3.5, 73.5, 143.5]) and ys == pytest.approx([5.5, 104.5, 203.5])
+    assert g["margins"]["l"] == pytest.approx(3.5) and g["margins"]["b"] == pytest.approx(5.5)
+    mid = g["slots"][4]["bleed"]
+    assert (mid["l"], mid["t"]) == (3.5, 5.5)
+    assert g["num_cuts"] == 12
+    # gleiche Kartenzahl wie nahtlos -> beim Umschalten bricht nichts um
+    assert layout.slots_per_page(layout.apply_spacing({}, "max")) == layout.slots_per_page(layout.normalize_layout({}))
+    assert layout.geometry(layout.apply_spacing({}, "seamless"))["gap_x"] == 0.0
+    # 13x18 randlos 2x2
+    g = layout.geometry(layout.apply_spacing(layout.PRESETS["13x18-borderless"]["layout"], "max"))
+    assert g["gap_x"] == pytest.approx(0.5) and g["gap_y"] == pytest.approx(0.9, abs=1e-3)

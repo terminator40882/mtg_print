@@ -1,8 +1,9 @@
-# MTG Print Studio – Proxy-Bögen erstellen, kalibrieren und auf dem Canon G650 drucken.
+# MTG Print Studio – Proxy-Bögen erstellen, kalibrieren und drucken
+# (Inkjet = Canon G650 für normales Drucken, Laserdrucker zum Folieren).
 #
 #   cp .env.example .env    # PRINTER_IP eintragen
 #   docker compose up -d --build
-#   -> http://localhost:8080
+#   -> http://localhost:8087
 services:
   mtg-print:
     build: ./app
@@ -10,14 +11,21 @@ services:
     container_name: mtg-print-studio
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "${APP_PORT:-8087}:8087"
     environment:
-      PRINTER_IP: ${PRINTER_IP:-}
+      PRINTER_IP: ${PRINTER_IP:-192.168.1.130}
       PRINTER_URI: ${PRINTER_URI:-}
       PRINTER_QUEUE: ${PRINTER_QUEUE:-Canon_G650}
       PRINT_MEDIA_TYPE: ${PRINT_MEDIA_TYPE:-auto}
       PRINT_QUALITY: ${PRINT_QUALITY:-high}
       PRINT_INPUT_SLOT: ${PRINT_INPUT_SLOT:-auto}
+      LASER_PRINTER_IP: ${LASER_PRINTER_IP:-192.168.2.51}
+      LASER_PRINTER_URI: ${LASER_PRINTER_URI:-}
+      LASER_PRINTER_QUEUE: ${LASER_PRINTER_QUEUE:-Laserdrucker}
+      LASER_PRINT_MEDIA_TYPE: ${LASER_PRINT_MEDIA_TYPE:-auto}
+      LASER_PRINT_QUALITY: ${LASER_PRINT_QUALITY:-high}
+      LASER_PRINT_INPUT_SLOT: ${LASER_PRINT_INPUT_SLOT:-auto}
+      LASER_PRINT_COLOR: ${LASER_PRINT_COLOR:-gray}
       CUPS_LOG_LEVEL: ${CUPS_LOG_LEVEL:-info}
       WORKERS: ${WORKERS:-0}
       TZ: ${TZ:-Europe/Berlin}

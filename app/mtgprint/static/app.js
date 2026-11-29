@@ -5,6 +5,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n, d = 1) => Number(n).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignore */ } };
 
 const S = {
   info: null, settings: null,
@@ -131,7 +133,8 @@ function cardWarnings(c) {
   if (c.dpi < 250) w.push({ cls: 'bad', text: `${c.dpi} DPI – unscharf` });
   else if (c.dpi < 300) w.push({ cls: 'warn', text: `${c.dpi} DPI` });
   const hasPad = !['none'].includes(c.bleed_mode);
-  if (c.suggested_mode === 'none' && hasPad && c.bleed_mode !== 'custom') w.push({ cls: 'warn', text: 'Sieht aus wie ohne Padding' });
+  // MPC/Auto erkennen Bilder ohne Padding selbst (künstlicher Bleed) – dann kein Warnhinweis
+  if (c.suggested_mode === 'none' && hasPad && !['custom', 'mpc', 'auto'].includes(c.bleed_mode)) w.push({ cls: 'warn', text: 'Sieht aus wie ohne Padding' });
   if (c.suggested_mode === 'mpc' && c.bleed_mode === 'none') w.push({ cls: 'warn', text: 'Sieht aus wie mit Padding' });
   if (['mpc', 'auto'].includes(c.bleed_mode) && c.detected_mismatch_pct > 0.5) {
     w.push({ cls: 'warn', text: 'Bildformat passt zu keiner Bleed-Konvention' });
@@ -140,6 +143,13 @@ function cardWarnings(c) {
     w.push({ cls: 'warn', text: `Bild passt eher zu ${c.detected_convention}` });
   }
   return w;
+}
+
+// Neutrale Hinweise (keine Warnung): z.B. automatisch erkanntes Bild ohne Padding
+function cardNotes(c) {
+  const n = [];
+  if (c.synthetic_bleed && c.bleed_mode !== 'none') n.push({ cls: 'ok', text: 'Ohne Padding erkannt – künstlicher Bleed' });
+  return n;
 }
 
 // ------------------------------------------------------------------ Daten laden
@@ -163,6 +173,7 @@ async function openProject(id, keepHistory = false) {
 function setProject(p) {
   S.project = p;
   S.geo = p.geometry;
+  if (S.info && S.settings) renderSwitches();  // Abstand im Umschalter hängt vom Papier ab
 }
 
 // ------------------------------------------------------------------ Projekt-Mutationen (mit Undo)
@@ -406,7 +417,7 @@ function renderSlotPanel() {
     box.innerHTML = head + '<div class="hint">Leerer Slot. Karte links anklicken, um sie hier einzusetzen (danach springt die Auswahl automatisch weiter).</div>';
     return;
   }
-  const warns = cardWarnings(card).map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`).join(' ');
+  const warns = [...cardWarnings(card), ...cardNotes(card)].map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`).join(' ');
   box.innerHTML = head + `<div class="slotinfo">${thumbHTML(card)}<div class="meta"><b>${esc(card.name)}</b>
       ${card.w}×${card.h}px · ${card.dpi} DPI<br>Padding: ${esc(S.info.bleed_modes[card.bleed_mode] || card.bleed_mode)}<br>${warns}</div></div>
     <div class="btn-col" style="margin-top:8px">
@@ -433,7 +444,8 @@ function layoutFormHTML(l, prefix) {
     ${num('card_h', 'Kartenhöhe', 0.1, 'mm', 'Original Magic: 63 × 88 mm')}
     ${num('cols', 'Spalten', 1, '', '')}
     ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
-    ${num('gap', 'Abstand', 0.1, 'mm', '0 = Karten stoßen aneinander (8 Schnitte). >0 = Puffer mit Bleed gefüllt, doppelte Schnitte.')}
+    <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
+    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand.</div>
     <h4>Bleed & Position</h4>
     ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
     ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
@@ -594,9 +606,9 @@ function setupEditorEvents() {
   $('#project-layout').addEventListener('change', onProjectLayoutChange);
   $('#project-select').addEventListener('change', async (e) => { await flushSave(); openProject(e.target.value); });
   $('#lib-search').addEventListener('input', (e) => { S.filter = e.target.value; renderSideLib(); });
-  $('#toggle-cuts').addEventListener('change', (e) => { S.showCuts = e.target.checked; renderPages(); });
-  $('#toggle-bleed').addEventListener('change', (e) => { S.showBleed = e.target.checked; renderPages(); });
-  $('#zoom').addEventListener('input', (e) => { S.zoom = +e.target.value; try { localStorage.setItem('zoom', S.zoom); } catch (_) {} renderPages(); });
+  $('#toggle-cuts').addEventListener('change', (e) => { S.showCuts = e.target.checked; lsSet('showCuts', S.showCuts ? '1' : '0'); renderPages(); });
+  $('#toggle-bleed').addEventListener('change', (e) => { S.showBleed = e.target.checked; lsSet('showBleed', S.showBleed ? '1' : '0'); renderPages(); });
+  $('#zoom').addEventListener('input', (e) => { S.zoom = +e.target.value; lsSet('zoom', S.zoom); renderPages(); });
 
   document.addEventListener('keydown', (e) => {
     if (S.view !== 'editor' || $('.modal-bg')) return;
@@ -656,7 +668,7 @@ function renderLibrary() {
       `<span class="badge ${c.dpi < 250 ? 'bad' : c.dpi < 300 ? 'warn' : 'ok'}">${c.dpi} DPI</span>`,
       c.rotation ? `<span class="badge">↻ ${c.rotation}°</span>` : '',
       counts[c.id] ? `<span class="badge">${counts[c.id]}× im Projekt</span>` : '',
-      ...cardWarnings(c).filter((w) => !w.text.includes('DPI')).map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`),
+      ...[...cardWarnings(c).filter((w) => !w.text.includes('DPI')), ...cardNotes(c)].map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`),
     ].join('');
     return `<div class="lib-card ${S.libSel.has(c.id) ? 'sel' : ''}" data-id="${c.id}">
       <span class="check"></span>${thumbHTML(c)}
@@ -861,7 +873,7 @@ async function uploadFiles(files, opts, progEl) {
   }
   if (cur.length) chunks.push(cur);
   if (progEl) progEl.hidden = false;
-  let added = 0, existing = 0, placed = 0;
+  let added = 0, existing = 0, updated = 0, placed = 0;
   const errors = [];
   for (let i = 0; i < chunks.length; i++) {
     const fd = new FormData();
@@ -869,14 +881,14 @@ async function uploadFiles(files, opts, progEl) {
     Object.entries(opts).forEach(([k, v]) => fd.append(k, v));
     try {
       const r = await api('POST', '/api/cards/upload', fd, true);
-      added += r.added.length; existing += r.existing.length; placed += r.placed; errors.push(...r.errors);
+      added += r.added.length; existing += r.existing.length; updated += (r.updated || []).length; placed += r.placed; errors.push(...r.errors);
     } catch (e) { errors.push(e.message); }
     if (progEl) $('div', progEl).style.width = `${((i + 1) / chunks.length) * 100}%`;
   }
   await loadCards();
   if (S.project) await openProject(S.project.id, true);
   refreshView();
-  toast(`${added} neu, ${existing} bereits vorhanden${placed ? `, ${placed} ins Projekt eingefügt` : ''}`, errors.length ? '' : 'ok', 6000);
+  toast(`${added} neu, ${existing} bereits vorhanden${updated ? ` (davon ${updated} mit neuen Padding-Einstellungen)` : ''}${placed ? `, ${placed} ins Projekt eingefügt` : ''}`, errors.length ? '' : 'ok', 6000);
   if (errors.length) toast(`Fehler: ${errors.slice(0, 3).join(' | ')}${errors.length > 3 ? ' …' : ''}`, 'bad', 10000);
 }
 
@@ -927,7 +939,7 @@ function profileOptions(selected) {
 
 async function exportPdf(download) {
   await flushSave();
-  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration }));
+  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter() }));
   if (!r) return;
   if (r.missing.length) toast(`${r.missing.length} Bild(er) fehlen`, 'bad');
   if (download) {
@@ -940,7 +952,7 @@ async function exportPdf(download) {
 async function openPrintDialog() {
   await flushSave();
   await loadCalibration();
-  const pr = await guard(() => api('GET', `/api/printer?project_id=${S.project.id}`));
+  const pr = await guard(() => api('GET', `/api/printer?project_id=${S.project.id}&printer=${curPrinter()}`));
   if (!pr) return;
   S.printer = pr;
   const lay = S.project.layout;
@@ -948,13 +960,14 @@ async function openPrintDialog() {
   const curPage = (S.sel ? S.sel.p : 0) + 1;
   const ready = pr.configured && pr.queue_ready;
   let warn = '';
-  if (!pr.configured) warn = '<div class="alert bad">Kein Drucker konfiguriert. Trage <code>PRINTER_IP</code> in die <code>.env</code> ein und starte den Container neu. Du kannst das PDF trotzdem erzeugen.</div>';
+  if (!pr.configured) warn = `<div class="alert bad">${esc(pr.label)} ist nicht konfiguriert. Trage <code>${envVar()}</code> in die <code>.env</code> ein und starte den Container neu. Du kannst das PDF trotzdem erzeugen.</div>`;
   else if (!pr.queue_ready) warn = `<div class="alert bad">Drucker-Queue nicht bereit: ${esc(pr.error || 'wird eingerichtet…')}</div>`;
   const optSel = (key) => {
     const o = pr.options.find((x) => x.key === key);
     if (!o) return '';
     const none = key === 'PageSize' && !pr.effective[key] ? '<option value="" selected>– bitte wählen –</option>' : '';
-    return `<label>${esc(o.label)}</label><select data-opt="${key}">${none}${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[key] === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
+    const lock = key === 'ColorModel' && pr.monochrome ? ' disabled title="Laserdrucker: nur Schwarz (kein Farbtoner)"' : '';
+    return `<label>${esc(o.label)}</label><select data-opt="${key}"${lock}>${none}${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[key] === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
   };
   // Kalibrierprofil passend zum Papier vorwählen (z.B. "13x18-randlos"), sonst das aktive
   const matching = S.calib ? S.calib.profiles.find((p) => p.paper === pkey) : null;
@@ -980,11 +993,12 @@ async function openPrintDialog() {
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="1">
       <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
       ${optSel('MediaType')}${optSel('cupsPrintQuality')}${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
-      <div class="note">★ = empfohlen: Glossy II, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
+      ${pr.monochrome ? '<div class="alert info">Laserdrucker: Druck <b>nur in Schwarz/Graustufen</b> – es wird kein Farbtoner verwendet.</div>' : ''}
+      <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
       <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
     </div>`;
   modal({
-    title: `Drucken: ${S.project.name}`, body,
+    title: `Drucken: ${S.project.name} → ${printerLabel()}${isFoil() ? ' (Folieren)' : ''}`, body,
     buttons: [
       { label: 'Abbrechen' },
       { label: 'Nur PDF erzeugen', onClick: async (bg) => { const p = collect(bg); const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, p)); if (r) window.open(r.url, '_blank'); return !!r; } },
@@ -992,10 +1006,10 @@ async function openPrintDialog() {
         label: '🖨 Drucken', cls: 'primary', onClick: async (bg) => {
           if (!ready) { toast('Drucker nicht bereit', 'bad'); return false; }
           const p = collect(bg);
-          if ($('#pr-remember', bg).checked) await api('POST', '/api/printer/options', { options: p.options });
+          if ($('#pr-remember', bg).checked) await api('POST', '/api/printer/options', { options: p.options, printer: curPrinter() });
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
-          toast(`Druckauftrag ${r.job} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
+          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
           refreshPrinterPill();
           return true;
         },
@@ -1008,25 +1022,26 @@ async function openPrintDialog() {
     const options = {};
     $$('[data-opt]', bg).forEach((s) => { if (s.value) options[s.dataset.opt] = s.value; });
     const prof = $('#pr-profile', bg).value;
-    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options };
+    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options, printer: curPrinter() };
   }
 }
 
 // ------------------------------------------------------------------ Drucker-Ansicht
 async function renderPrinter() {
-  const pr = await guard(() => api('GET', '/api/printer'));
+  const pr = await guard(() => api('GET', `/api/printer?printer=${curPrinter()}`));
   if (!pr) return;
   S.printer = pr;
   updatePrinterPill(pr);
   const a = pr.attributes;
   let alerts = '';
-  if (!pr.configured) alerts += `<div class="alert bad">Kein Drucker konfiguriert. In der Datei <code>.env</code> neben der <code>docker-compose.yml</code> z.B. <code>PRINTER_IP=192.168.178.50</code> setzen und <code>docker compose up -d</code> ausführen.</div>`;
+  if (!pr.configured) alerts += `<div class="alert bad">${esc(pr.label)} ist nicht konfiguriert. In der Datei <code>.env</code> neben der <code>docker-compose.yml</code> z.B. <code>${envVar()}=${isFoil() ? '192.168.2.51' : '192.168.1.130'}</code> setzen und <code>docker compose up -d</code> ausführen.</div>`;
   else if (!pr.cups) alerts += '<div class="alert warn">CUPS ist nicht verfügbar (App läuft außerhalb des Containers?). Drucken ist deaktiviert, PDFs funktionieren.</div>';
   if (pr.error) alerts += `<div class="alert bad">${esc(pr.error)}</div>`;
   if (pr.attributes_error) alerts += `<div class="alert warn">${esc(pr.attributes_error)}</div>`;
   if (a && a.state_reasons.length) alerts += `<div class="alert warn">Drucker meldet: ${a.state_reasons.map(esc).join(', ')}${a.state_message ? ` – ${esc(a.state_message)}` : ''}</div>`;
   const stateTxt = { idle: 'Bereit', processing: 'Druckt', stopped: 'Gestoppt', unknown: 'Unbekannt' };
-  $('#printer-status').innerHTML = `<h2>Drucker</h2>${alerts}
+  $('#printer-status').innerHTML = `<h2>Drucker: ${esc(pr.label)}${modeTag()}</h2>
+    <div class="hint">Welcher Drucker hier gezeigt wird, bestimmt der Druckmodus oben in der Navbar (Normal = Inkjet, Folieren = Laserdrucker).</div>${alerts}
     <div class="kv">
       <div>Modell</div><div>${esc(a ? a.make_and_model : '–')}</div>
       <div>Adresse</div><div><code>${esc(pr.uri || '–')}</code></div>
@@ -1042,20 +1057,21 @@ async function renderPrinter() {
       <button class="btn" data-action="printer-setup" ${pr.configured ? '' : 'disabled'}>Queue neu einrichten</button>
     </div>`;
   const markers = a ? a.markers.filter((m) => m.type !== 'waste-ink' || true) : [];
-  $('#printer-ink').innerHTML = `<h2>Tinte</h2>${markers.length ? markers.map((m) => {
+  $('#printer-ink').innerHTML = `<h2>${pr.kind === 'laser' ? 'Toner' : 'Tinte'}</h2>${markers.length ? markers.map((m) => {
     const lvl = m.level < 0 ? null : m.level;
     const col = (m.color || '#888').split('#').filter(Boolean)[0];
     return `<div class="ink"><span>${esc(m.name)}</span><div class="bar"><div style="width:${lvl ?? 0}%;background:#${esc(col)}"></div></div><span>${lvl == null ? '?' : `${lvl}%`}</span></div>`;
   }).join('') : '<div class="muted">Keine Daten (Drucker nicht erreichbar?)</div>'}
-    <div class="hint">Bei MegaTank-Druckern schätzt der Drucker den Füllstand – nachfüllen nach Sichtprüfung.</div>`;
+    ${pr.kind === 'inkjet' ? '<div class="hint">Bei MegaTank-Druckern schätzt der Drucker den Füllstand – nachfüllen nach Sichtprüfung.</div>' : ''}`;
 
   if (!pr.options.length) {
     $('#printer-options').innerHTML = '<h2>Druckoptionen</h2><div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div>';
   } else {
-    $('#printer-options').innerHTML = `<h2>Druckoptionen (Standard)</h2>
-      <div class="form">${pr.options.map((o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}">
+    $('#printer-options').innerHTML = `<h2>Druckoptionen (Standard) – ${esc(pr.label)}</h2>
+      ${pr.monochrome ? '<div class="alert info">Nur Schwarz/Graustufen – kein Farbtoner. (Ändern nur über <code>LASER_PRINT_COLOR=color</code> in der <code>.env</code>.)</div>' : ''}
+      <div class="form">${pr.options.map((o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}"${o.key === 'ColorModel' && pr.monochrome ? ' disabled' : ''}>
         ${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[o.key] === c.value || (!(o.key in pr.effective) && o.default === c.value) ? 'selected' : ''}>${esc(c.label)}${pr.recommended[o.key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`).join('')}
-        <div class="note">★ = automatisch empfohlen. Papiertyp passend zu „Photo Paper Plus Glossy II“, Qualität „Hoch“. Skalierung ist immer aus (1:1).</div>
+        <div class="note">★ = automatisch empfohlen. ${pr.kind === 'inkjet' ? 'Papiertyp passend zu „Photo Paper Plus Glossy II“' : 'Papiertyp bleibt beim Druckerstandard'}, Qualität „Hoch“. Skalierung ist immer aus (1:1).</div>
         <label class="chk full"><input type="checkbox" id="use-calib" ${S.settings.print.use_calibration ? 'checked' : ''}> PDF-Downloads ebenfalls mit Kalibrierung erzeugen</label>
       </div>
       <div class="btn-row"><button class="btn" data-action="printer-options-reset">Auf Empfehlung zurücksetzen</button><button class="btn primary" data-action="printer-options-save">Speichern</button></div>
@@ -1065,7 +1081,7 @@ async function renderPrinter() {
 }
 
 async function renderJobs() {
-  const jobs = await api('GET', '/api/printer/jobs').catch(() => []);
+  const jobs = await api('GET', `/api/printer/jobs?printer=${curPrinter()}`).catch(() => []);
   S.jobs = jobs;
   const badge = (j) => {
     if (j.active) return `<span class="badge warn">${esc(j.state || 'aktiv')}</span>`;
@@ -1073,7 +1089,7 @@ async function renderJobs() {
     return `<span class="badge bad">${esc(j.state || '?')}</span>`;
   };
   const reasons = (j) => (j.reasons || []).filter((r) => !['none', 'job-completed-successfully', 'processing-to-stop-point', 'job-printing'].includes(r));
-  $('#printer-jobs').innerHTML = `<h2>Druckaufträge</h2>
+  $('#printer-jobs').innerHTML = `<h2>Druckaufträge – ${esc(printerLabel())}</h2>
     ${jobs.length ? `<table class="jobs"><tr><th>Job</th><th>Name</th><th>Status</th><th></th></tr>
       ${jobs.map((j) => `<tr><td>${esc(j.id)}</td><td>${esc(j.name || '')}<div class="muted" style="font-size:11px">${esc(j.time)}</div></td>
       <td>${badge(j)} <span class="muted" style="font-size:11px">${esc([...reasons(j), j.printer_message].filter(Boolean).join(' · '))}</span></td>
@@ -1098,7 +1114,7 @@ function showJobDetail(id) {
 }
 
 async function showDiagnostics() {
-  const d = await guard(() => api('GET', '/api/printer/diagnostics'));
+  const d = await guard(() => api('GET', `/api/printer/diagnostics?printer=${curPrinter()}`));
   if (!d) return;
   const text = [
     '== Status ==', JSON.stringify(d.status, null, 1),
@@ -1107,7 +1123,7 @@ async function showDiagnostics() {
     '== Jobs ==', JSON.stringify(d.jobs, null, 1), '== CUPS-Log ==', d.cups_log,
   ].join('\n');
   modal({
-    title: 'Diagnose-Bericht', wide: true,
+    title: `Diagnose-Bericht – ${printerLabel()}`, wide: true,
     body: `<textarea id="diag-text" readonly style="width:100%;height:60vh;font-family:ui-monospace,monospace;font-size:11.5px">${esc(text)}</textarea>`,
     buttons: [{ label: 'Kopieren', onClick: async (bg) => { const t = $('#diag-text', bg); t.select(); try { await navigator.clipboard.writeText(t.value); } catch (_) { document.execCommand('copy'); } toast('Kopiert', 'ok'); return false; } },
       { label: 'Schließen', cls: 'primary' }],
@@ -1116,43 +1132,60 @@ async function showDiagnostics() {
 
 function updatePrinterPill(pr) {
   const el = $('#pill-printer');
-  if (!pr.configured) { el.className = 'pill warn'; el.textContent = 'Kein Drucker'; return; }
-  if (!pr.queue_ready) { el.className = 'pill bad'; el.textContent = 'Drucker: nicht bereit'; return; }
+  const name = pr.label || 'Drucker';
+  if (!pr.configured) { el.className = 'pill warn'; el.textContent = `${name}: nicht konfiguriert`; return; }
+  if (!pr.queue_ready) { el.className = 'pill bad'; el.textContent = `${name}: nicht bereit`; return; }
   const a = pr.attributes;
-  if (!a) { el.className = 'pill bad'; el.textContent = 'Drucker offline'; return; }
+  if (!a) { el.className = 'pill bad'; el.textContent = `${name}: offline`; return; }
   const low = a.markers.some((m) => m.level >= 0 && m.level < 15);
   el.className = `pill ${a.state === 'stopped' || a.state_reasons.some((r) => r.endsWith('-error')) ? 'bad' : low ? 'warn' : 'ok'}`;
-  el.textContent = `${a.make_and_model ? a.make_and_model.replace(/^Canon\s*/i, '') : 'Drucker'}: ${{ idle: 'bereit', processing: 'druckt', stopped: 'gestoppt' }[a.state] || a.state}${low ? ' · Tinte niedrig' : ''}`;
+  el.title = `${name}${a.make_and_model ? ` – ${a.make_and_model}` : ''}`;
+  el.textContent = `${name}: ${{ idle: 'bereit', processing: 'druckt', stopped: 'gestoppt' }[a.state] || a.state}${low ? (pr.kind === 'laser' ? ' · Toner niedrig' : ' · Tinte niedrig') : ''}`;
 }
 
 async function refreshPrinterPill() {
-  try { const pr = await api('GET', '/api/printer'); S.printer = pr; updatePrinterPill(pr); } catch (_) { /* ignore */ }
+  try { const pr = await api('GET', `/api/printer?printer=${curPrinter()}`); S.printer = pr; updatePrinterPill(pr); } catch (_) { /* ignore */ }
 }
 
 // ------------------------------------------------------------------ Kalibrierung
 async function loadCalibration() {
-  S.calib = await api('GET', '/api/calibration');
+  S.calib = await api('GET', `/api/calibration?printer=${curPrinter()}`);
   const act = S.calib.profiles.find((p) => p.id === S.calib.active);
   const pill = $('#pill-calib');
   pill.textContent = `Kalibrierung: ${act ? act.name : '–'}`;
+  pill.title = `Aktives Kalibrierprofil für ${printerLabel()}`;
   pill.className = `pill ${act && act.id !== 'default' ? 'ok' : 'warn'}`;
 }
 
-const CALIB_SVG = `<svg class="diagram" viewBox="0 0 210 160" xmlns="http://www.w3.org/2000/svg" font-family="system-ui" font-size="9">
-  <rect x="5" y="5" width="200" height="150" fill="#fff" stroke="#333" stroke-width="1.2"/>
-  <line x1="30" y1="10" x2="30" y2="150" stroke="#000"/><line x1="180" y1="10" x2="180" y2="150" stroke="#000"/>
-  <line x1="10" y1="30" x2="200" y2="30" stroke="#000"/>
-  <text x="33" y="60" font-weight="700">A</text><text x="183" y="60" font-weight="700">B</text><text x="100" y="27" font-weight="700">C</text>
-  <line x1="5" y1="95" x2="30" y2="95" stroke="#6d4aff" stroke-width="1.6" marker-end="url(#ar)" marker-start="url(#ar2)"/>
-  <text x="9" y="91" fill="#6d4aff">a</text>
-  <line x1="5" y1="120" x2="180" y2="120" stroke="#e6005a" stroke-width="1.6" marker-end="url(#ar)" marker-start="url(#ar2)"/>
-  <text x="95" y="116" fill="#e6005a">b</text>
-  <line x1="140" y1="5" x2="140" y2="30" stroke="#18a058" stroke-width="1.6" marker-end="url(#ar)" marker-start="url(#ar2)"/>
-  <text x="144" y="21" fill="#18a058">c</text>
-  <defs><marker id="ar" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6z" fill="#555"/></marker>
-  <marker id="ar2" markerWidth="6" markerHeight="6" refX="1" refY="3" orient="auto"><path d="M6,0 L0,3 L6,6z" fill="#555"/></marker></defs>
-  <text x="105" y="148" text-anchor="middle" fill="#555">Papierkante → Mitte der Linie</text></svg>
-  <div class="hint" style="text-align:center">d wird wie c gemessen – von der oberen Kante bis zur unteren Linie D.</div>`;
+// Skizze der Kalibrierseite: Linien laufen wie auf dem Ausdruck bis zur Blattkante,
+// a/b werden von der linken, c/d von der oberen Kante bis zur Linienmitte gemessen.
+const CALIB_SVG = (() => {
+  const col = { a: '#6d4aff', b: '#e6005a', c: '#18a058', d: '#d97706' };
+  const marker = (k) => `<marker id="cal-ar-${k}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5"
+    markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9z" fill="${col[k]}"/></marker>`;
+  const arrow = (k, x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col[k]}" stroke-width="1.6"
+    marker-start="url(#cal-ar-${k})" marker-end="url(#cal-ar-${k})"/>`;
+  const lbl = (k, x, y, anchor = 'middle') => `<text x="${x}" y="${y}" fill="${col[k]}" font-weight="700" font-size="11" text-anchor="${anchor}">${k}</text>`;
+  // Blatt 10..190 × 10..230, Linien A x=34, B x=166, C y=34, D y=206
+  return `<svg class="diagram" viewBox="0 0 200 240" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif" role="img"
+    aria-label="Skizze: a und b von der linken Kante bis zu den Linien A und B messen, c und d von der oberen Kante bis zu den Linien C und D">
+  <defs>${Object.keys(col).map(marker).join('')}</defs>
+  <rect x="10" y="10" width="180" height="220" fill="#fff" stroke="#333" stroke-width="1.2"/>
+  <g stroke="#000" stroke-width="0.9">
+    <line x1="34" y1="10" x2="34" y2="230"/><line x1="166" y1="10" x2="166" y2="230"/>
+    <line x1="10" y1="34" x2="190" y2="34"/><line x1="10" y1="206" x2="190" y2="206"/>
+  </g>
+  <g font-size="11" font-weight="700" fill="#000">
+    <text x="38" y="62">A</text><text x="162" y="62" text-anchor="end">B</text>
+    <text x="60" y="46">C</text><text x="60" y="200">D</text>
+  </g>
+  ${arrow('a', 10, 96, 34, 96)}${lbl('a', 22, 90)}
+  ${arrow('b', 10, 140, 166, 140)}${lbl('b', 100, 134)}
+  ${arrow('c', 110, 10, 110, 34)}${lbl('c', 115, 26, 'start')}
+  ${arrow('d', 140, 10, 140, 206)}${lbl('d', 145, 120, 'start')}
+  </svg>
+  <div class="hint" style="text-align:center">Von der Papierkante bis zur <b>Mitte</b> der Linie messen: a und b von der <b>linken</b>, c und d von der <b>oberen</b> Kante.</div>`;
+})();
 
 let calibSelected = null;
 let calibPaper = null;  // z.B. "A4", "13x18", "13x18-randlos"
@@ -1170,7 +1203,8 @@ async function renderCalibration() {
   const ref = c.refs[splitPaper(calibPaper).paper];
   $('#calibration').innerHTML = `
     <div class="card-box">
-      <h2>Kalibrierprofil</h2>
+      <h2>Kalibrierprofil – ${esc(printerLabel())}${modeTag()}</h2>
+      <div class="hint">Jeder Drucker hat eigene Profile. Umschalten über den Druckmodus oben in der Navbar.</div>
       <div class="profile-row">
         <select id="cal-profile">${c.profiles.map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}${x.id === c.active ? ' (aktiv)' : ''}</option>`).join('')}</select>
         <button class="btn" data-action="cal-activate" ${p.id === c.active ? 'disabled' : ''}>Als aktiv setzen</button>
@@ -1179,14 +1213,15 @@ async function renderCalibration() {
         <button class="btn danger-ghost" data-action="cal-delete" ${p.id === 'default' ? 'disabled' : ''}>Löschen</button>
       </div>
       <ul class="desc">${p.description.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
-      ${p.id === 'default' ? '<div class="alert info">Das Standardprofil ist unkalibriert. Lege mit „Neues Profil“ z.B. ein Profil „Glossy II“ an – unterschiedliche Papiere können sich unterschiedlich verhalten.</div>' : ''}
+      ${p.id === 'default' ? `<div class="alert info">Das Standardprofil ist unkalibriert. Lege mit „Neues Profil“ ein Profil für den ${esc(printerLabel())} an${isFoil() ? '' : ' (z.B. „Glossy II“)'} – unterschiedliche Papiere können sich unterschiedlich verhalten.</div>` : ''}
     </div>
     <div class="steps">
       <div class="card-box">
         <h2><span class="step-n">1</span>Kalibrierseite drucken</h2>
-        <p class="hint">Gleiches Papier wie für die Karten verwenden (Glossy II). Die Seite wird mit dem gewählten Profil gedruckt – so verfeinerst du die Kalibrierung schrittweise.</p>
+        <p class="hint">Gleiches Papier wie für die Karten verwenden${isFoil() ? '' : ' (Glossy II)'}. Gedruckt wird auf dem <b>${esc(printerLabel())}</b> mit dem gewählten Profil – so verfeinerst du die Kalibrierung schrittweise.</p>
         <div class="form" style="margin:8px 0"><label>Papier</label><select id="cal-paper">${CALIB_PAPERS.map(([k, l]) => `<option value="${k}" ${k === calibPaper ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         ${p.paper && p.paper !== calibPaper ? `<div class="alert warn">Dieses Profil wurde für „${esc(paperLabel(p.paper))}“ kalibriert.</div>` : ''}
+        <p class="hint"><b>Rand prüfen:</b> Die Messlinien und die vier Skalen „Rand (mm)“ laufen bis zur Blattkante. Wo sie auf dem Ausdruck aufhören, beginnt der nicht bedruckbare Rand des Druckers – an der Skala direkt in mm ablesbar.</p>
         <label class="chk"><input type="checkbox" id="cal-uncal"> Ohne Korrektur drucken (Neustart der Kalibrierung)</label>
         <div class="btn-row" style="margin-top:10px">
           <button class="btn primary" data-action="cal-print">🖨 Drucken</button>
@@ -1253,11 +1288,13 @@ function setupCalibrationEvents() {
 async function calibAction(act) {
   const pid = calibSelected;
   const uncal = $('#cal-uncal') && $('#cal-uncal').checked;
-  if (act === 'cal-activate') { await guard(() => api('POST', '/api/calibration/active', { id: pid }), 'Profil aktiviert'); renderCalibration(); }
+  const printer = curPrinter();
+  const defName = () => `${isFoil() ? 'Laser' : 'Glossy II'} ${paperLabel(calibPaper || 'A4')}`;
+  if (act === 'cal-activate') { await guard(() => api('POST', '/api/calibration/active', { id: pid, printer }), 'Profil aktiviert'); renderCalibration(); }
   if (act === 'cal-new') {
-    const name = await prompt('Neues Kalibrierprofil', 'Name', `Glossy II ${paperLabel(calibPaper || 'A4')}`);
+    const name = await prompt(`Neues Kalibrierprofil (${printerLabel()})`, 'Name', defName());
     if (!name) return;
-    const p = await guard(() => api('POST', '/api/calibration/profiles', { name, copy_from: pid !== 'default' ? pid : null }));
+    const p = await guard(() => api('POST', '/api/calibration/profiles', { name, printer, copy_from: pid !== 'default' ? pid : null }));
     if (p) { calibSelected = p.id; renderCalibration(); toast('Profil angelegt und aktiviert', 'ok'); }
   }
   if (act === 'cal-rename') {
@@ -1271,19 +1308,19 @@ async function calibAction(act) {
     }
   }
   if (act === 'cal-print' || act === 'cal-pdf') {
-    const r = await guard(() => api('POST', '/api/calibration/page', { action: act === 'cal-print' ? 'print' : 'pdf', profile_id: pid, uncalibrated: uncal, ...splitPaper(calibPaper) }));
-    if (r) { if (r.job) toast(`Kalibrierseite gesendet (${r.job})`, 'ok'); else window.open(r.url, '_blank'); }
+    const r = await guard(() => api('POST', '/api/calibration/page', { action: act === 'cal-print' ? 'print' : 'pdf', profile_id: pid, printer, uncalibrated: uncal, ...splitPaper(calibPaper) }));
+    if (r) { if (r.job) toast(`Kalibrierseite an ${printerLabel()} gesendet (${r.job})`, 'ok'); else window.open(r.url, '_blank'); }
   }
   if (act === 'cut-print' || act === 'cut-pdf') {
-    const r = await guard(() => api('POST', '/api/calibration/cut-test', { action: act === 'cut-print' ? 'print' : 'pdf', profile_id: pid, project_id: S.project ? S.project.id : null }));
-    if (r) { if (r.job) toast(`Probeschnitt gesendet (${r.job})`, 'ok'); else window.open(r.url, '_blank'); }
+    const r = await guard(() => api('POST', '/api/calibration/cut-test', { action: act === 'cut-print' ? 'print' : 'pdf', profile_id: pid, printer, project_id: S.project ? S.project.id : null }));
+    if (r) { if (r.job) toast(`Probeschnitt an ${printerLabel()} gesendet (${r.job})`, 'ok'); else window.open(r.url, '_blank'); }
   }
   if (act === 'cal-compute') {
     const v = ['a', 'b', 'c', 'd'].map((k) => $(`#m-${k}`).value);
     if (v.some((x) => x === '')) return toast('Bitte alle vier Messwerte eintragen');
     const [a, b, c, d] = v.map(Number);
     const printedWith = !uncal;
-    const r = await guard(() => api('POST', '/api/calibration/compute', { a, b, c, d, profile_id: pid, printed_with_profile: printedWith, paper: splitPaper(calibPaper).paper }));
+    const r = await guard(() => api('POST', '/api/calibration/compute', { a, b, c, d, profile_id: pid, printer, printed_with_profile: printedWith, paper: splitPaper(calibPaper).paper }));
     if (!r) return;
     calibComputed = { ...r.result, measurements: { a, b, c, d }, paper: calibPaper };
     const meas = r.measured;
@@ -1297,7 +1334,7 @@ async function calibAction(act) {
   if (act === 'cal-apply' && calibComputed) {
     let target = pid;
     if (pid === 'default') {
-      const p = await guard(() => api('POST', '/api/calibration/profiles', { name: `Glossy II ${paperLabel(calibPaper)}` }));
+      const p = await guard(() => api('POST', '/api/calibration/profiles', { name: defName(), printer }));
       if (!p) return;
       target = p.id;
     }
@@ -1325,10 +1362,84 @@ function renderSettings() {
     <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label></div>`;
   $('#settings-info').innerHTML = `<h2>System</h2><div class="kv">
     <div>Version</div><div>${esc(S.info.version)}</div>
-    <div>Drucker-URI</div><div><code>${esc(S.info.printer_uri || 'nicht gesetzt')}</code></div>
+    ${Object.values(S.info.printers).map((pr) => `<div>${esc(pr.label)}</div><div><code>${esc(pr.uri || 'nicht gesetzt')}</code></div>`).join('')}
     <div>MPC-Bleed</div><div>0,12" (3,05 mm) je Seite – Vorlage 2,74" × 3,74"</div>
     <div>Kartenmaß</div><div>${S.info.card_default.join(' × ')} mm</div></div>
-    <div class="hint">Drucker-IP, Queue-Name, Papiertyp und Qualität werden in der <code>.env</code> festgelegt.</div>`;
+    <div class="hint">Drucker-IPs (<code>PRINTER_IP</code> = Inkjet, <code>LASER_PRINTER_IP</code> = Laserdrucker), Queue-Namen, Papiertyp und Qualität werden in der <code>.env</code> festgelegt.</div>`;
+}
+
+// ------------------------------------------------------------------ Druckmodus & Abstand (Navbar)
+const curPrinter = () => (S.info && S.settings ? S.info.modes[S.settings.mode] : 'inkjet') || 'inkjet';
+const isFoil = () => curPrinter() === 'laser';
+const printerLabel = () => (S.info && S.info.printers[curPrinter()] ? S.info.printers[curPrinter()].label : 'Drucker');
+const envVar = () => (isFoil() ? 'LASER_PRINTER_IP' : 'PRINTER_IP');
+const modeTag = () => `<span class="mode-tag ${isFoil() ? 'foil' : ''}">${esc(S.info.mode_labels[S.settings.mode] || '')}</span>`;
+const spacingLabel = () => S.info.spacing_modes[S.settings.spacing] || S.settings.spacing;
+const gapText = (x, y) => (Math.abs(x - y) < 0.05 ? `${fmt(x)} mm` : `${fmt(x)} × ${fmt(y)} mm`);
+
+function renderSwitches() {
+  $$('#seg-mode [data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === S.settings.mode));
+  const mg = S.project && S.project.max_gap;
+  $$('#seg-spacing [data-spacing]').forEach((b) => {
+    const k = b.dataset.spacing;
+    const sub = k === 'seamless' ? '0 mm' : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
+    b.innerHTML = `${k === 'max' ? 'Max. Abstand' : esc(S.info.spacing_modes[k])} <small>${sub}</small>`;
+    b.title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)' : 'Karten stoßen aneinander';
+    b.classList.toggle('active', k === S.settings.spacing);
+  });
+  document.body.classList.toggle('mode-foil', isFoil());
+}
+
+async function setMode(mode) {
+  if (mode === S.settings.mode) return;
+  const r = await guard(() => api('PATCH', '/api/settings', { mode }));
+  if (!r) return;
+  S.settings = r;
+  renderSwitches();
+  S.printer = null;
+  await Promise.all([loadCalibration(), refreshPrinterPill()]);
+  if (['printer', 'calibration'].includes(S.view)) refreshView();
+  toast(`Druckmodus: ${S.info.mode_labels[mode]} → ${printerLabel()}`, 'ok');
+}
+
+async function setSpacing(key) {
+  if (key === S.settings.spacing) return;
+  await flushSave();
+  const r = await guard(() => api('PATCH', '/api/settings', { spacing: key }));
+  if (!r) return;
+  S.settings = r;
+  renderSwitches();
+  await openProject(S.project.id, true);  // neue Geometrie (ggf. neu umgebrochen)
+  if (S.view !== 'editor') refreshView();
+  toast(`Abstand: ${spacingLabel()} (${gapText(S.geo.gap_x, S.geo.gap_y)})`, 'ok');
+}
+
+function uiPrefs() {
+  return { zoom: S.zoom, showCuts: S.showCuts, showBleed: S.showBleed, view: S.view };
+}
+
+async function showConfigExport() {
+  const cfg = await guard(() => api('GET', '/api/config/export'));
+  if (!cfg) return;
+  cfg.ui = { ...(cfg.ui || {}), ...uiPrefs() };
+  const text = JSON.stringify(cfg, null, 2);
+  modal({
+    title: 'Konfiguration exportieren', wide: true,
+    body: `<p class="hint">Komplette Konfiguration aus der Oberfläche. Kopieren und an Claude geben, damit sie als Standard in <code>app/mtgprint/defaults.json</code> hinterlegt wird.</p>
+      <textarea id="cfg-text" readonly style="width:100%;height:60vh;font-family:ui-monospace,monospace;font-size:11.5px">${esc(text)}</textarea>`,
+    buttons: [
+      { label: 'Kopieren', onClick: async (bg) => { const t = $('#cfg-text', bg); t.select(); try { await navigator.clipboard.writeText(t.value); } catch (_) { document.execCommand('copy'); } toast('Konfiguration kopiert', 'ok'); return false; } },
+      { label: 'Als Datei herunterladen', onClick: () => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = `mtg-print-konfiguration-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        return false;
+      } },
+      { label: 'Schließen', cls: 'primary' },
+    ],
+  });
 }
 
 // ------------------------------------------------------------------ Navigation & globale Aktionen
@@ -1336,7 +1447,7 @@ function showView(v) {
   S.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((el) => el.classList.toggle('active', el.id === `view-${v}`));
-  try { localStorage.setItem('view', v); } catch (_) {}
+  lsSet('view', v);
   refreshView();
 }
 
@@ -1408,18 +1519,19 @@ const ACTIONS = {
     toast(`${ids.length} Karten eingefügt`, 'ok');
   },
   'printer-refresh': renderPrinter,
-  'printer-setup': async () => { toast('Queue wird eingerichtet…'); await guard(() => api('POST', '/api/printer/setup')); renderPrinter(); },
+  'printer-setup': async () => { toast(`Queue für ${printerLabel()} wird eingerichtet…`); await guard(() => api('POST', `/api/printer/setup?printer=${curPrinter()}`)); renderPrinter(); },
   'printer-options-save': async () => {
     const options = {};
     $$('#printer-options [data-opt]').forEach((s) => { options[s.dataset.opt] = s.value; });
-    await guard(() => api('POST', '/api/printer/options', { options }));
+    await guard(() => api('POST', '/api/printer/options', { options, printer: curPrinter() }));
     S.settings = await api('PATCH', '/api/settings', { print: { use_calibration: $('#use-calib').checked } });
     toast('Druckoptionen gespeichert', 'ok');
     renderPrinter();
   },
-  'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {} }), 'Zurückgesetzt'); renderPrinter(); },
+  'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {}, printer: curPrinter() }), 'Zurückgesetzt'); renderPrinter(); },
   'printer-diagnostics': showDiagnostics,
-  'cancel-all': async () => { await guard(() => api('POST', '/api/printer/jobs/cancel-all'), 'Abgebrochen'); renderJobs(); },
+  'cancel-all': async () => { await guard(() => api('POST', `/api/printer/jobs/cancel-all?printer=${curPrinter()}`), 'Abgebrochen'); renderJobs(); },
+  'config-export': showConfigExport,
   'settings-save-layout': async () => {
     const r = await guard(() => api('PATCH', '/api/settings', { default_layout: readLayoutForm($('#settings-layout')) }), 'Gespeichert');
     if (r) { S.settings = r; renderSettings(); }
@@ -1433,6 +1545,8 @@ const ACTIONS = {
 function setupGlobalEvents() {
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) showView(b.dataset.view); });
   $('#pill-printer').onclick = () => showView('printer');
+  $('#seg-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+  $('#seg-spacing').addEventListener('click', (e) => { const b = e.target.closest('[data-spacing]'); if (b) setSpacing(b.dataset.spacing); });
   $('#pill-calib').onclick = () => showView('calibration');
   document.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-action]');
@@ -1466,7 +1580,16 @@ function setupGlobalEvents() {
 async function init() {
   S.info = await api('GET', '/api/info');
   S.settings = await api('GET', '/api/settings');
-  try { S.zoom = Number(localStorage.getItem('zoom')) || 1; $('#zoom').value = S.zoom; } catch (_) {}
+  // Browser-Einstellungen: localStorage, sonst die hinterlegten Standardwerte (settings.ui)
+  const ui = S.settings.ui || {};
+  const bool = (k, d) => { const v = lsGet(k); return v === null ? (k in ui ? !!ui[k] : d) : v === '1'; };
+  S.zoom = Number(lsGet('zoom')) || Number(ui.zoom) || 1;
+  S.showCuts = bool('showCuts', true);
+  S.showBleed = bool('showBleed', true);
+  $('#zoom').value = S.zoom;
+  $('#toggle-cuts').checked = S.showCuts;
+  $('#toggle-bleed').checked = S.showBleed;
+  renderSwitches();
   await Promise.all([loadCards(), loadProjects(), loadCalibration()]);
   const last = S.settings.last_project && S.projects.find((p) => p.id === S.settings.last_project) ? S.settings.last_project : S.projects[0].id;
   setupGlobalEvents();
@@ -1475,7 +1598,7 @@ async function init() {
   setupCalibrationEvents();
   await openProject(last);
   let v = 'editor';
-  try { v = localStorage.getItem('view') || 'editor'; } catch (_) {}
+  v = lsGet('view') || ui.view || 'editor';
   showView(v);
   refreshPrinterPill();
 }
