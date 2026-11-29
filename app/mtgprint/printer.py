@@ -172,6 +172,7 @@ def status_basic(pid: str = DEFAULT) -> dict:
         "printer": pid,
         "label": cfg["label"],
         "kind": cfg["kind"],
+        "monochrome": monochrome(pid),
         "configured": configured(pid),
         "uri": config.printer_uri(pid),
         "queue": cfg["queue"],
@@ -331,6 +332,37 @@ def _score_media(value: str, label: str) -> int:
     return 0
 
 
+# Graustufen-Varianten in PPDs (CUPS IPP Everywhere: "Gray" = 8 Bit, "FastGray" = 1 Bit Schwarz)
+GRAY_CHOICES = ("Gray", "Grayscale", "KGray", "DeviceGray", "Mono", "Monochrome", "Black", "FastGray")
+
+
+def monochrome(pid: str = DEFAULT) -> bool:
+    """Nur Schwarz drucken (kein Farbtoner) – Standard beim Laserdrucker (Folieren)."""
+    return config.printer_cfg(pid).get("color") == "gray"
+
+
+def gray_choice(choices: list[dict]) -> str | None:
+    """Beste Graustufen-Auswahl der ColorModel-Option (8-Bit-Grau vor 1-Bit-Schwarz)."""
+    vals = {_norm(c["value"]): c["value"] for c in choices}
+    for cand in GRAY_CHOICES:
+        if _norm(cand) in vals:
+            return vals[_norm(cand)]
+    for c in choices:  # unbekannte Benennung, z.B. "BlackOnly"
+        v = _norm(c["value"]) + _norm(c["label"])
+        if any(w in v for w in ("gray", "grey", "mono", "black", "schwarz")):
+            return c["value"]
+    return None
+
+
+def _force_mono(out: dict, rec: dict, pid: str) -> dict:
+    if monochrome(pid):
+        if "ColorModel" in rec:
+            out["ColorModel"] = rec["ColorModel"]
+        else:
+            out.pop("ColorModel", None)
+    return out
+
+
 def recommended_options(opts: list[dict] | None = None, paper: str = "A4", borderless: bool = False,
                         sizes: list[dict] | None = None, pid: str = DEFAULT) -> dict:
     """Empfohlene Optionen: Glossy II (nur Inkjet), hohe Qualität, Farbe, Seitengröße passend
@@ -371,11 +403,16 @@ def recommended_options(opts: list[dict] | None = None, paper: str = "A4", borde
 
     cm = by_key.get("ColorModel")
     if cm:
-        vals = [c["value"] for c in cm["choices"]]
-        for cand in ("RGB", "AdobeRGB", "Color", "CMYK"):
-            if cand in vals:
-                rec["ColorModel"] = cand
-                break
+        if monochrome(pid):
+            g = gray_choice(cm["choices"])
+            if g:
+                rec["ColorModel"] = g
+        else:
+            vals = [c["value"] for c in cm["choices"]]
+            for cand in ("RGB", "AdobeRGB", "Color", "CMYK"):
+                if cand in vals:
+                    rec["ColorModel"] = cand
+                    break
 
     src = by_key.get("InputSlot")
     if src and cfg["input_slot"].lower() != "auto":
@@ -401,15 +438,18 @@ def effective_options(saved: dict | None, paper: str = "A4", borderless: bool = 
             continue
         if k in valid and v in valid[k]:
             out[k] = v
-    return out
+    return _force_mono(out, rec, pid)
 
 
 def apply_overrides(opts: dict, overrides: dict | None, pid: str = DEFAULT) -> dict:
     """Explizit im Druckdialog gewählte Optionen übernehmen (nur gültige Werte)."""
-    valid = {o["key"]: {c["value"] for c in o["choices"]} for o in ppd_options(pid)}
+    popts = ppd_options(pid)
+    valid = {o["key"]: {c["value"] for c in o["choices"]} for o in popts}
     out = dict(opts)
     for k, v in (overrides or {}).items():
         if k in valid and v in valid[k]:
+            if k == "ColorModel" and monochrome(pid):
+                continue  # Laser: Farbe lässt sich nicht im Dialog einschalten
             out[k] = v
     return out
 
@@ -429,6 +469,9 @@ def print_pdf(path: Path, options: dict, copies: int = 1, title: str = "MTG Prox
         cmd += ["-o", f"{k}={v}"]
     # 1:1 drucken – keine Skalierung, kein "An Seite anpassen"
     cmd += ["-o", "print-scaling=none", "-o", "fit-to-page=false", "-o", "number-up=1"]
+    if monochrome(pid):
+        # zusätzlich per IPP: nur Schwarz, kein Farbtoner (auch wenn die PPD kein ColorModel hat)
+        cmd += ["-o", "print-color-mode=monochrome"]
     cmd.append(str(path))
     r = _run(cmd, timeout=120)
     if r.returncode != 0:

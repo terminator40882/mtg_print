@@ -1,4 +1,5 @@
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -128,3 +129,34 @@ def test_pwg_size_and_paper_check(monkeypatch):
     assert chk["known"] and not chk["match"]
     monkeypatch.setattr(printer, "printer_attributes", lambda pid="inkjet": ({"media_ready": ["na_5x7_5x7in"]}, ""))
     assert printer.paper_check("13x18")["match"]
+
+
+def test_laser_prints_black_only(monkeypatch):
+    monkeypatch.setitem(config.PRINTERS["laser"], "color", "gray")
+    opts = _opts(["Stationery"])  # ColorModel: Gray / RGB
+    assert printer.recommended_options(opts, sizes=SIZES, pid="laser")["ColorModel"] == "Gray"
+    assert printer.recommended_options(opts, sizes=SIZES, pid="inkjet")["ColorModel"] == "RGB"
+    monkeypatch.setattr(printer, "ppd_options", lambda pid="inkjet": opts)
+    monkeypatch.setattr(printer, "ppd_page_sizes", lambda pid="inkjet": SIZES)
+    # gespeichertes "RGB" und Auswahl im Druckdialog werden beim Laser ignoriert
+    eff = printer.effective_options({"ColorModel": "RGB"}, pid="laser")
+    assert eff["ColorModel"] == "Gray"
+    assert printer.apply_overrides(eff, {"ColorModel": "RGB"}, pid="laser")["ColorModel"] == "Gray"
+    assert printer.effective_options({"ColorModel": "Gray"}, pid="inkjet")["ColorModel"] == "Gray"
+    # lp bekommt zusätzlich print-color-mode=monochrome
+    calls = []
+    monkeypatch.setattr(printer, "queue_valid", lambda pid="inkjet": True)
+    monkeypatch.setattr(printer, "_run", lambda cmd, timeout=30: calls.append(cmd) or type(
+        "R", (), {"returncode": 0, "stdout": "request id is Laserdrucker-7 (1 file(s))", "stderr": ""})())
+    assert printer.print_pdf(Path("x.pdf"), eff, pid="laser") == "Laserdrucker-7"
+    assert "print-color-mode=monochrome" in calls[-1] and "ColorModel=Gray" in calls[-1]
+    printer.print_pdf(Path("x.pdf"), {}, pid="inkjet")
+    assert "print-color-mode=monochrome" not in calls[-1]
+
+
+def test_gray_choice_variants():
+    ch = lambda *v: [{"value": x, "label": x} for x in v]  # noqa: E731
+    assert printer.gray_choice(ch("RGB", "FastGray", "Gray")) == "Gray"
+    assert printer.gray_choice(ch("RGB", "FastGray")) == "FastGray"
+    assert printer.gray_choice(ch("CMYK", "BlackOnly")) == "BlackOnly"
+    assert printer.gray_choice(ch("RGB", "CMYK")) is None

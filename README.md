@@ -53,6 +53,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `LASER_PRINTER_URI` | – | optional komplette URI, überschreibt `LASER_PRINTER_IP` |
 | `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
 | `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
+| `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, im Druckdialog gesperrt); `color` = Farbe erlauben |
 | `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |

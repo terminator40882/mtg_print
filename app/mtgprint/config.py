@@ -45,6 +45,7 @@ PRINTERS = {
         "media_type": PRINT_MEDIA_TYPE,
         "quality": PRINT_QUALITY,
         "input_slot": PRINT_INPUT_SLOT,
+        "color": "color",
         "margins": PRINTER_MARGINS_MM,
     },
     "laser": {
@@ -57,6 +58,8 @@ PRINTERS = {
         "media_type": _env("LASER_PRINT_MEDIA_TYPE", "auto") or "auto",
         "quality": _env("LASER_PRINT_QUALITY", "high") or "high",
         "input_slot": _env("LASER_PRINT_INPUT_SLOT", "auto") or "auto",
+        # "gray" = nur Schwarz/Graustufen, kein Farbtoner (Folieren); "color" = Farbe erlaubt
+        "color": "color" if _env("LASER_PRINT_COLOR", "gray").lower() == "color" else "gray",
         "margins": LASER_MARGINS_MM,
     },
 }

@@ -965,7 +965,8 @@ async function openPrintDialog() {
     const o = pr.options.find((x) => x.key === key);
     if (!o) return '';
     const none = key === 'PageSize' && !pr.effective[key] ? '<option value="" selected>– bitte wählen –</option>' : '';
-    return `<label>${esc(o.label)}</label><select data-opt="${key}">${none}${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[key] === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
+    const lock = key === 'ColorModel' && pr.monochrome ? ' disabled title="Laserdrucker: nur Schwarz (kein Farbtoner)"' : '';
+    return `<label>${esc(o.label)}</label><select data-opt="${key}"${lock}>${none}${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[key] === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
   };
   // Kalibrierprofil passend zum Papier vorwählen (z.B. "13x18-randlos"), sonst das aktive
   const matching = S.calib ? S.calib.profiles.find((p) => p.paper === pkey) : null;
@@ -991,6 +992,7 @@ async function openPrintDialog() {
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="1">
       <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
       ${optSel('MediaType')}${optSel('cupsPrintQuality')}${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
+      ${pr.monochrome ? '<div class="alert info">Laserdrucker: Druck <b>nur in Schwarz/Graustufen</b> – es wird kein Farbtoner verwendet.</div>' : ''}
       <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
       <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
     </div>`;
@@ -1065,7 +1067,8 @@ async function renderPrinter() {
     $('#printer-options').innerHTML = '<h2>Druckoptionen</h2><div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div>';
   } else {
     $('#printer-options').innerHTML = `<h2>Druckoptionen (Standard) – ${esc(pr.label)}</h2>
-      <div class="form">${pr.options.map((o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}">
+      ${pr.monochrome ? '<div class="alert info">Nur Schwarz/Graustufen – kein Farbtoner. (Ändern nur über <code>LASER_PRINT_COLOR=color</code> in der <code>.env</code>.)</div>' : ''}
+      <div class="form">${pr.options.map((o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}"${o.key === 'ColorModel' && pr.monochrome ? ' disabled' : ''}>
         ${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[o.key] === c.value || (!(o.key in pr.effective) && o.default === c.value) ? 'selected' : ''}>${esc(c.label)}${pr.recommended[o.key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`).join('')}
         <div class="note">★ = automatisch empfohlen. ${pr.kind === 'inkjet' ? 'Papiertyp passend zu „Photo Paper Plus Glossy II“' : 'Papiertyp bleibt beim Druckerstandard'}, Qualität „Hoch“. Skalierung ist immer aus (1:1).</div>
         <label class="chk full"><input type="checkbox" id="use-calib" ${S.settings.print.use_calibration ? 'checked' : ''}> PDF-Downloads ebenfalls mit Kalibrierung erzeugen</label>
