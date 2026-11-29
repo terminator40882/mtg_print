@@ -1145,21 +1145,35 @@ async function loadCalibration() {
   pill.className = `pill ${act && act.id !== 'default' ? 'ok' : 'warn'}`;
 }
 
-const CALIB_SVG = `<svg class="diagram" viewBox="0 0 210 160" xmlns="http://www.w3.org/2000/svg" font-family="system-ui" font-size="9">
-  <rect x="5" y="5" width="200" height="150" fill="#fff" stroke="#333" stroke-width="1.2"/>
-  <line x1="30" y1="10" x2="30" y2="150" stroke="#000"/><line x1="180" y1="10" x2="180" y2="150" stroke="#000"/>
-  <line x1="10" y1="30" x2="200" y2="30" stroke="#000"/>
-  <text x="33" y="60" font-weight="700">A</text><text x="183" y="60" font-weight="700">B</text><text x="100" y="27" font-weight="700">C</text>
-  <line x1="5" y1="95" x2="30" y2="95" stroke="#6d4aff" stroke-width="1.6" marker-end="url(#ar)" marker-start="url(#ar2)"/>
-  <text x="9" y="91" fill="#6d4aff">a</text>
-  <line x1="5" y1="120" x2="180" y2="120" stroke="#e6005a" stroke-width="1.6" marker-end="url(#ar)" marker-start="url(#ar2)"/>
-  <text x="95" y="116" fill="#e6005a">b</text>
-  <line x1="140" y1="5" x2="140" y2="30" stroke="#18a058" stroke-width="1.6" marker-end="url(#ar)" marker-start="url(#ar2)"/>
-  <text x="144" y="21" fill="#18a058">c</text>
-  <defs><marker id="ar" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6z" fill="#555"/></marker>
-  <marker id="ar2" markerWidth="6" markerHeight="6" refX="1" refY="3" orient="auto"><path d="M6,0 L0,3 L6,6z" fill="#555"/></marker></defs>
-  <text x="105" y="148" text-anchor="middle" fill="#555">Papierkante → Mitte der Linie</text></svg>
-  <div class="hint" style="text-align:center">d wird wie c gemessen – von der oberen Kante bis zur unteren Linie D.</div>`;
+// Skizze der Kalibrierseite: Linien laufen wie auf dem Ausdruck bis zur Blattkante,
+// a/b werden von der linken, c/d von der oberen Kante bis zur Linienmitte gemessen.
+const CALIB_SVG = (() => {
+  const col = { a: '#6d4aff', b: '#e6005a', c: '#18a058', d: '#d97706' };
+  const marker = (k) => `<marker id="cal-ar-${k}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5"
+    markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9z" fill="${col[k]}"/></marker>`;
+  const arrow = (k, x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col[k]}" stroke-width="1.6"
+    marker-start="url(#cal-ar-${k})" marker-end="url(#cal-ar-${k})"/>`;
+  const lbl = (k, x, y, anchor = 'middle') => `<text x="${x}" y="${y}" fill="${col[k]}" font-weight="700" font-size="11" text-anchor="${anchor}">${k}</text>`;
+  // Blatt 10..190 × 10..230, Linien A x=34, B x=166, C y=34, D y=206
+  return `<svg class="diagram" viewBox="0 0 200 240" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif" role="img"
+    aria-label="Skizze: a und b von der linken Kante bis zu den Linien A und B messen, c und d von der oberen Kante bis zu den Linien C und D">
+  <defs>${Object.keys(col).map(marker).join('')}</defs>
+  <rect x="10" y="10" width="180" height="220" fill="#fff" stroke="#333" stroke-width="1.2"/>
+  <g stroke="#000" stroke-width="0.9">
+    <line x1="34" y1="10" x2="34" y2="230"/><line x1="166" y1="10" x2="166" y2="230"/>
+    <line x1="10" y1="34" x2="190" y2="34"/><line x1="10" y1="206" x2="190" y2="206"/>
+  </g>
+  <g font-size="11" font-weight="700" fill="#000">
+    <text x="38" y="62">A</text><text x="162" y="62" text-anchor="end">B</text>
+    <text x="60" y="46">C</text><text x="60" y="200">D</text>
+  </g>
+  ${arrow('a', 10, 96, 34, 96)}${lbl('a', 22, 90)}
+  ${arrow('b', 10, 140, 166, 140)}${lbl('b', 100, 134)}
+  ${arrow('c', 110, 10, 110, 34)}${lbl('c', 115, 26, 'start')}
+  ${arrow('d', 140, 10, 140, 206)}${lbl('d', 145, 120, 'start')}
+  </svg>
+  <div class="hint" style="text-align:center">Von der Papierkante bis zur <b>Mitte</b> der Linie messen: a und b von der <b>linken</b>, c und d von der <b>oberen</b> Kante.</div>`;
+})();
 
 let calibSelected = null;
 let calibPaper = null;  // z.B. "A4", "13x18", "13x18-randlos"
