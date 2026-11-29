@@ -260,17 +260,47 @@ def page_size_for(paper: str, borderless: bool, sizes: list[dict] | None = None)
     return sorted(pick, key=lambda sz: len(sz["name"]))[0]["name"]
 
 
+def _size_matches(w: float | None, h: float | None, paper: str) -> bool:
+    pw, ph = config.PAPER_SIZES_MM.get(paper, config.PAPER_SIZES_MM["A4"])
+    return w is not None and h is not None and abs(w - pw) < 1.6 and abs(h - ph) < 1.6
+
+
+def registered_media_types(paper: str, attrs: dict | None = None) -> list[str]:
+    """Papiertypen (IPP media-type), die der Drucker für eingelegtes Papier in der Größe des
+    Layouts meldet (media-col-ready). Beim Canon sind das die Papierinformationen, die beim
+    Einlegen am Gerät registriert wurden."""
+    if attrs is None:
+        attrs, _ = printer_attributes()
+    out: list[str] = []
+    for m in (attrs or {}).get("media_col_ready", []):
+        if m.get("type") and _size_matches(m.get("w"), m.get("h"), paper) and m["type"] not in out:
+            out.append(m["type"])
+    return out
+
+
+def media_choice(opts: list[dict], keyword: str) -> str | None:
+    """PPD-Auswahl zu einem IPP-media-type, z.B. 'photographic-glossy' -> 'PhotographicGlossy'."""
+    mt = next((o for o in opts if o["key"] == "MediaType"), None)
+    for c in (mt or {}).get("choices", []):
+        if _norm(c["value"]) == _norm(keyword):
+            return c["value"]
+    return None
+
+
 def paper_check(paper: str) -> dict:
-    """Vergleicht das Layout-Papier mit dem, was der Drucker als eingelegt meldet (media-ready)."""
+    """Vergleicht das Layout-Papier mit dem, was der Drucker als eingelegt meldet (media-ready),
+    und liefert den dafür registrierten Papiertyp (media-col-ready)."""
     attrs, _ = printer_attributes()
     loaded = []
     for name in (attrs or {}).get("media_ready", []):
         dims = ipp.pwg_size_mm(name)
         if dims:
             loaded.append({"name": name, "w": round(dims[0], 1), "h": round(dims[1], 1)})
-    pw, ph = config.PAPER_SIZES_MM.get(paper, config.PAPER_SIZES_MM["A4"])
-    match = any(abs(m["w"] - pw) < 1.6 and abs(m["h"] - ph) < 1.6 for m in loaded)
-    return {"loaded": loaded, "match": match, "known": bool(loaded)}
+    match = any(_size_matches(m["w"], m["h"], paper) for m in loaded)
+    opts = ppd_options()
+    types = [{"keyword": kw, "choice": media_choice(opts, kw)}
+             for kw in registered_media_types(paper, attrs or {})]
+    return {"loaded": loaded, "match": match, "known": bool(loaded), "types": types}
 
 
 def raster_dpi(quality_choice: str | None = None) -> int:
@@ -309,9 +339,10 @@ def _score_media(value: str, label: str) -> int:
 
 
 def recommended_options(opts: list[dict] | None = None, paper: str = "A4", borderless: bool = False,
-                        sizes: list[dict] | None = None) -> dict:
-    """Empfohlene Optionen: Glossy II, hohe Qualität, Farbe, Seitengröße passend zum Papier
-    (A4 nicht randlos; randlos nur, wenn das Layout es verlangt)."""
+                        sizes: list[dict] | None = None, registered: list[str] | None = None) -> dict:
+    """Empfohlene Optionen: Papiertyp wie am Drucker registriert (sonst Glossy II), hohe
+    Qualität, Farbe, Seitengröße passend zum Papier (A4 nicht randlos; randlos nur, wenn das
+    Layout es verlangt)."""
     opts = opts if opts is not None else ppd_options()
     rec: dict[str, str] = {}
     by_key = {o["key"]: o for o in opts}
@@ -324,6 +355,12 @@ def recommended_options(opts: list[dict] | None = None, paper: str = "A4", borde
             for c in mt["choices"]:
                 if _norm(c["value"]) == _norm(wanted) or _norm(c["label"]) == _norm(wanted):
                     choice = c["value"]
+        # Typ, den der Drucker für das eingelegte Papier meldet: Weicht der Auftrag davon ab,
+        # fragt ein Canon bei jedem Druck am Gerät nach, auf welchem Papier er drucken soll.
+        for kw in registered or []:
+            if choice:
+                break
+            choice = media_choice(opts, kw)
         if not choice:
             best = max(mt["choices"], key=lambda c: _score_media(c["value"], c["label"]))
             if _score_media(best["value"], best["label"]) > 0:
@@ -364,14 +401,20 @@ def recommended_options(opts: list[dict] | None = None, paper: str = "A4", borde
     return rec
 
 
-def effective_options(saved: dict | None, paper: str = "A4", borderless: bool = False) -> dict:
-    """Empfehlung + gespeicherte Vorlieben. Die Seitengröße kommt immer vom Layout."""
+def effective_options(saved: dict | None, paper: str = "A4", borderless: bool = False,
+                      registered: list[str] | None = None) -> dict:
+    """Empfehlung + gespeicherte Vorlieben. Die Seitengröße kommt immer vom Layout; den
+    Papiertyp gibt (bei PRINT_MEDIA_TYPE=auto) der Drucker vor, sobald er für das eingelegte
+    Papier einen meldet – ein gespeicherter Typ würde sonst jede Seite zur Nachfrage machen."""
     opts = ppd_options()
-    rec = recommended_options(opts, paper, borderless)
+    if registered is None:
+        registered = registered_media_types(paper)
+    rec = recommended_options(opts, paper, borderless, registered=registered)
+    from_printer = config.PRINT_MEDIA_TYPE.lower() == "auto" and any(media_choice(opts, kw) for kw in registered)
     valid = {o["key"]: {c["value"] for c in o["choices"]} for o in opts}
     out = dict(rec)
     for k, v in (saved or {}).items():
-        if k == "PageSize":
+        if k == "PageSize" or (k == "MediaType" and from_printer):
             continue
         if k in valid and v in valid[k]:
             out[k] = v

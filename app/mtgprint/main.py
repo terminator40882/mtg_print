@@ -541,14 +541,16 @@ def printer_status(project_id: str = "", paper: str = "", borderless: bool = Fal
         lay = storage.get_project(project_id)["layout"]
         paper, borderless = lay["paper"], lay["borderless"]
     paper = paper if paper in config.PAPER_SIZES_MM else "A4"
+    registered = printer.registered_media_types(paper, attrs or {})
     return {
         **st,
         "attributes": attrs,
         "attributes_error": err,
         "queue_state": printer.queue_state() if st["queue_ready"] else "",
         "options": opts,
-        "recommended": printer.recommended_options(opts, paper, borderless) if opts else {},
-        "effective": printer.effective_options(s["print"]["options"], paper, borderless) if opts else {},
+        "recommended": printer.recommended_options(opts, paper, borderless, registered=registered) if opts else {},
+        "effective": printer.effective_options(s["print"]["options"], paper, borderless,
+                                               registered=registered) if opts else {},
         "paper": paper, "borderless": borderless,
         "paper_check": printer.paper_check(paper) if st["configured"] else None,
         "page_sizes": printer.ppd_page_sizes() if opts else [],

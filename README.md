@@ -49,7 +49,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `PRINTER_IP` | – | IP des G650 |
 | `PRINTER_URI` | – | optional komplette URI, überschreibt `PRINTER_IP` |
 | `APP_PORT` | `8080` | Port der Web-Oberfläche |
-| `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
+| `PRINT_MEDIA_TYPE` | `auto` | `auto` nimmt den Papiertyp, den der Drucker für das eingelegte Papier meldet (beim Canon: beim Einlegen am Gerät eingestellt); meldet er keinen, Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen. Alternativ exakter Wert (z.B. `photographic-high-gloss`) – weicht der vom eingestellten Typ ab, fragt der Drucker bei jedem Auftrag nach |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
 | `PRINT_INPUT_SLOT` | `auto` | Papierzufuhr, `auto` = Druckerstandard |
 | `PRINTER_QUEUE` | `Canon_G650` | Name der CUPS-Queue |
@@ -156,6 +156,12 @@ Ohne Docker funktioniert alles außer dem Drucken (dafür braucht es CUPS).
   das WLAN/LAN aktiv sein; IPP läuft auf Port 631. Test aus dem Container:
   `docker compose exec mtg-print sh -c 'ipptool -tv ipp://$PRINTER_IP/ipp/print get-printer-attributes.test'`
 - **Karten zu groß/klein** – Kalibrierung durchführen; sicherstellen, dass nicht randlos gedruckt wird.
+- **Drucker fragt bei jedem Auftrag, auf welchem Papier er drucken soll:** Der Canon vergleicht
+  Größe **und Papiertyp** des Auftrags mit dem, was beim Einlegen am Gerät eingestellt wurde.
+  Die App übernimmt den Typ, den der Drucker für das eingelegte Papier meldet (`media-col-ready`;
+  im Druckdialog: „Laut Drucker eingelegt: … · Papiertyp …“). Nachfragen gibt es nur noch, wenn
+  im Dialog ein anderer Typ gewählt wird (der Dialog warnt dann) oder `PRINT_MEDIA_TYPE` fest
+  gesetzt ist. Für gute Ergebnisse am Drucker beim Einlegen den richtigen Typ einstellen (z.B. Glossy II).
 - **Seite nur teilweise gedruckt (bricht mitten auf dem Blatt ab):** Das PDF ist dann
   vollständig, aber die Übertragung zum Drucker ist abgerissen. Unter *Drucker →
   Druckaufträge* zeigt jeder Auftrag seinen echten Status (z.B. „fehlgeschlagen“,

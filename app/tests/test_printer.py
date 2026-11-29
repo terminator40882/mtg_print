@@ -90,7 +90,81 @@ def test_ipp_parse_markers_and_collections():
     assert s["state"] == "idle"
     assert s["markers"][1] == {"name": "Cyan", "level": 15, "color": "#888888", "type": ""}
     assert s["media_types"] == ["stationery", "photographic-glossy"]
-    assert attrs["media-col-database"] == ["<collection>"]
+    assert attrs["media-col-database"] == [{"media-type": ["photographic"]}]
+
+
+def _int(v):
+    return struct.pack(">i", v)
+
+
+def _media_col(name, x, y, margin, mtype, source):
+    body = _attr(0x34, name, b"")
+    body += _attr(0x4A, "", b"media-size") + _attr(0x34, "", b"")
+    body += _attr(0x4A, "", b"x-dimension") + _attr(0x21, "", _int(x))
+    body += _attr(0x4A, "", b"y-dimension") + _attr(0x21, "", _int(y))
+    body += _attr(0x37, "", b"")
+    for side in ("top", "bottom", "left", "right"):
+        body += _attr(0x4A, "", f"media-{side}-margin".encode()) + _attr(0x21, "", _int(margin))
+    body += _attr(0x4A, "", b"media-type") + _attr(0x44, "", mtype.encode())
+    body += _attr(0x4A, "", b"media-source") + _attr(0x44, "", source.encode())
+    return body + _attr(0x37, "", b"")
+
+
+def test_ipp_parse_media_col_ready():
+    body = struct.pack(">BBHI", 2, 0, 0, 1) + bytes([0x04])
+    body += _media_col("media-col-ready", 12700, 17780, 0, "photographic-glossy", "rear")
+    body += _media_col("", 12700, 17780, 340, "photographic-glossy", "rear")  # zweiter Wert
+    body += _attr(0x44, "media-ready", b"na_5x7_5x7in")
+    body += bytes([0x03])
+    _, attrs = ipp.parse_response(body)
+    assert attrs["media-col-ready"][0]["media-size"] == [{"x-dimension": [12700], "y-dimension": [17780]}]
+    assert attrs["media-ready"] == ["na_5x7_5x7in"]
+    ready = ipp.summarize(attrs)["media_col_ready"]
+    assert ready[0] == {"w": 127.0, "h": 177.8, "type": "photographic-glossy", "source": "rear", "borderless": True}
+    assert ready[1]["borderless"] is False
+
+
+CANON = ["Stationery", "PhotographicHighGloss", "Photographic", "PhotographicGlossy",
+         "PhotographicSemiGloss", "PhotographicMatte", "Envelope"]
+
+
+def test_media_type_follows_printer(monkeypatch):
+    monkeypatch.setattr(config, "PRINT_MEDIA_TYPE", "auto")
+    # Der am Drucker registrierte Typ schlägt die Glossy-II-Heuristik ...
+    rec = printer.recommended_options(_opts(CANON), "13x18", sizes=SIZES, registered=["photographic-high-gloss"])
+    assert rec["MediaType"] == "PhotographicHighGloss"
+    # ... ein unbekannter Typ fällt auf die Heuristik zurück
+    rec = printer.recommended_options(_opts(CANON), "13x18", sizes=SIZES, registered=["com.vendor-unknown"])
+    assert rec["MediaType"] == "PhotographicGlossy"
+    # ein explizit gesetzter Typ (.env) hat weiterhin Vorrang
+    monkeypatch.setattr(config, "PRINT_MEDIA_TYPE", "photographic-matte")
+    rec = printer.recommended_options(_opts(CANON), "13x18", sizes=SIZES, registered=["photographic-high-gloss"])
+    assert rec["MediaType"] == "PhotographicMatte"
+
+
+def test_effective_media_type_beats_saved_preference(monkeypatch):
+    monkeypatch.setattr(config, "PRINT_MEDIA_TYPE", "auto")
+    monkeypatch.setattr(printer, "ppd_options", lambda: _opts(CANON))
+    monkeypatch.setattr(printer, "ppd_page_sizes", lambda: SIZES)
+    ready = [{"w": 127.0, "h": 177.8, "type": "photographic-high-gloss", "source": "rear", "borderless": True}]
+    monkeypatch.setattr(printer, "printer_attributes", lambda: ({"media_col_ready": ready}, ""))
+    saved = {"MediaType": "PhotographicGlossy", "cupsPrintQuality": "Normal"}
+    eff = printer.effective_options(saved, "13x18", True)
+    assert eff["MediaType"] == "PhotographicHighGloss"   # wie am Drucker registriert
+    assert eff["cupsPrintQuality"] == "Normal"           # übrige Vorlieben bleiben
+    assert eff["PageSize"] == "5x7.Borderless"
+    # Für A4 meldet der Drucker nichts -> gespeicherte Vorliebe gilt
+    assert printer.effective_options(saved, "A4")["MediaType"] == "PhotographicGlossy"
+
+
+def test_paper_check_reports_registered_type(monkeypatch):
+    monkeypatch.setattr(printer, "ppd_options", lambda: _opts(CANON))
+    ready = [{"w": 127.0, "h": 177.8, "type": "photographic-glossy", "source": "rear", "borderless": False}]
+    monkeypatch.setattr(printer, "printer_attributes",
+                        lambda: ({"media_ready": ["na_5x7_5x7in"], "media_col_ready": ready}, ""))
+    chk = printer.paper_check("13x18")
+    assert chk["match"] and chk["types"] == [{"keyword": "photographic-glossy", "choice": "PhotographicGlossy"}]
+    assert printer.paper_check("A4")["types"] == []
 
 
 def test_build_request_roundtrip():

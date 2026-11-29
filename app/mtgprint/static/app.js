@@ -962,12 +962,20 @@ async function openPrintDialog() {
   if (ready && !pr.effective.PageSize) warn += `<div class="alert bad">Der Drucker meldet keine Seitengröße für ${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ' randlos' : ''}. Bitte unten manuell wählen.</div>`;
   const pc = pr.paper_check;
   const paperName = esc(S.info.paper_labels[lay.paper] || lay.paper);
+  // Papiertyp, den der Drucker für das eingelegte Papier meldet (beim Canon am Gerät registriert)
+  const mtOpt = (pr.options || []).find((o) => o.key === 'MediaType');
+  const typeLabel = (t) => {
+    const c = mtOpt && t.choice ? mtOpt.choices.find((x) => x.value === t.choice) : null;
+    return c && c.label !== c.value ? `${c.label} (${t.keyword})` : t.keyword;
+  };
+  const regType = pc && pc.types && pc.types.length ? pc.types.find((t) => t.choice) || pc.types[0] : null;
   if (pc && pc.known && !pc.match) {
     warn += `<div class="alert bad"><b>Papier passt nicht:</b> Der Drucker meldet als eingelegt <b>${pc.loaded.map((m) => `${esc(m.name)} (${fmt(m.w)} × ${fmt(m.h)} mm)`).join(', ')}</b>, das Layout braucht ${paperName}.
       Beim Einlegen am Drucker-Display Papiergröße passend einstellen (13×18 = „2L/5x7“) – sonst meldet der Drucker „falsches Papierformat“.</div>`;
   } else if (pc && pc.known) {
-    warn += `<div class="alert ok">Laut Drucker eingelegt: ${pc.loaded.map((m) => esc(m.name)).join(', ')} ✓</div>`;
+    warn += `<div class="alert ok">Laut Drucker eingelegt: ${pc.loaded.map((m) => esc(m.name)).join(', ')}${regType ? ` · Papiertyp ${esc(typeLabel(regType))}` : ''} ✓</div>`;
   }
+  if (ready && regType && !regType.choice) warn += `<div class="alert warn">Der Drucker meldet den Papiertyp „${esc(regType.keyword)}“, den die Druckerqueue nicht anbietet. Weicht der Papiertyp unten davon ab, fragt der Drucker bei jedem Auftrag nach.</div>`;
   if (!matching && pkey !== 'A4') warn += `<div class="alert info">Noch kein Kalibrierprofil für „${esc(pkey)}“. Tipp: unter Kalibrierung eins für dieses Papier anlegen.</div>`;
   const body = `${warn}
     <div class="form">
@@ -980,11 +988,24 @@ async function openPrintDialog() {
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="1">
       <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
       ${optSel('MediaType')}${optSel('cupsPrintQuality')}${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
-      <div class="note">★ = empfohlen: Glossy II, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
+      <div id="pr-type-warn" class="full"></div>
+      <div class="note">★ = empfohlen: Papiertyp wie am Drucker eingestellt (sonst Glossy II), hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
       <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
     </div>`;
   modal({
     title: `Drucken: ${S.project.name}`, body,
+    onOpen: (bg) => {
+      // Warnen, sobald der gewählte Papiertyp nicht dem am Drucker eingestellten entspricht
+      const sel = $('[data-opt="MediaType"]', bg);
+      const box = $('#pr-type-warn', bg);
+      if (!sel || !box || !regType || !regType.choice) return;
+      const upd = () => {
+        box.innerHTML = sel.value !== regType.choice
+          ? `<div class="alert warn">Am Drucker ist als Papiertyp <b>${esc(typeLabel(regType))}</b> eingestellt. Mit einem anderen Typ fragt der Drucker bei jedem Auftrag nach, auf welchem Papier er drucken soll.</div>` : '';
+      };
+      sel.addEventListener('change', upd);
+      upd();
+    },
     buttons: [
       { label: 'Abbrechen' },
       { label: 'Nur PDF erzeugen', onClick: async (bg) => { const p = collect(bg); const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, p)); if (r) window.open(r.url, '_blank'); return !!r; } },
@@ -1032,7 +1053,7 @@ async function renderPrinter() {
       <div>Adresse</div><div><code>${esc(pr.uri || '–')}</code></div>
       <div>Zustand</div><div>${a ? stateTxt[a.state] || a.state : '–'}</div>
       <div>CUPS-Queue</div><div>${pr.queue_ready ? `<span class="badge ok">bereit</span> <code>${esc(pr.queue)}</code>` : pr.setting_up ? 'wird eingerichtet…' : '<span class="badge bad">nicht bereit</span>'}</div>
-      <div>Papier eingelegt</div><div>${a && a.media_ready.length ? esc(a.media_ready.join(', ')) : '–'}</div>
+      <div>Papier eingelegt</div><div>${a && a.media_ready.length ? esc(a.media_ready.join(', ')) : '–'}${a && (a.media_col_ready || []).some((m) => m.type) ? ` <span class="muted" style="font-size:12px">· Papiertyp ${esc([...new Set(a.media_col_ready.map((m) => m.type).filter(Boolean))].join(', '))}</span>` : ''}</div>
       <div>Formate</div><div class="muted" style="font-size:12px">${a ? esc(a.formats.join(', ')) : '–'}</div>
       <div>Raster-Auflösung</div><div>${pr.raster_dpi ? `${pr.raster_dpi} dpi <span class="muted" style="font-size:12px">(so kommt der Druck beim Drucker an; Bilder werden darauf skaliert)</span>` : '–'}${a && a.resolutions.length ? `<div class="muted" style="font-size:12px">Drucker meldet: ${esc(a.resolutions.join(', '))}</div>` : ''}</div>
       ${a && a.firmware ? `<div>Firmware</div><div>${esc(a.firmware)}</div>` : ''}
