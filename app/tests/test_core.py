@@ -1,5 +1,6 @@
 import io
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -227,3 +228,39 @@ def test_13x18_pdfs(tmp_path):
     pdfgen.build_calibration_pdf(tmp_path / "cal.pdf", None, "13x18", True)
     pdfgen.build_cut_test_pdf(tmp_path / "cut.pdf", layout.PRESETS["13x18"]["layout"], None)
     assert calibration.ref_for("13x18") == {"A": 15.0, "B": 112.0, "C": 15.0, "D": 162.8}
+
+
+def _rounded_card(bg, frame=(0, 0, 0), w=745, h=1040, r=35):
+    from PIL import ImageDraw
+    im = Image.new("RGB", (w, h), bg)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], r, fill=frame)
+    d.rectangle([30, 30, w - 31, h - 31], fill=(0, 0, 255))
+    return im
+
+
+@pytest.mark.parametrize("bg,frame", [((255, 255, 255), (0, 0, 0)), ((200, 200, 200), (0, 0, 0)),
+                                      ((0, 0, 0), (250, 250, 250))])
+def test_baked_round_corners_get_border_color(tmp_path, bg, frame):
+    """Scryfall-JPGs: Hintergrund außerhalb der Rundung wird mit der Randfarbe gefüllt."""
+    p = tmp_path / "c.jpg"
+    _rounded_card(bg, frame).save(p, "JPEG", quality=92)
+    r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": True})
+    w, h = r.image.size
+    px = round(r.fx * w)
+    for x, y in ((px + 1, px + 1), (w - px - 2, px + 1), (px + 1, h - px - 2), (w - px - 2, h - px - 2), (1, 1)):
+        assert max(abs(a - b) for a, b in zip(r.image.getpixel((x, y)), frame)) < 30
+    assert r.image.getpixel((px + 100, px + 100))[2] > 200  # Bildinhalt bleibt
+    # abschaltbar
+    r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": False})
+    assert max(abs(a - b) for a, b in zip(r.image.getpixel((px + 1, px + 1)), bg)) < 30
+
+
+def test_corner_fill_leaves_image_content_alone(tmp_path):
+    rng = np.random.default_rng(1)
+    noise = Image.fromarray(rng.integers(0, 255, (1040, 745, 3), dtype=np.uint8))
+    p = tmp_path / "n.png"
+    noise.save(p)
+    r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": True})
+    px = round(r.fx * r.image.size[0])
+    assert np.array_equal(np.asarray(r.image.crop((px, px, px + 745, px + 1040))), np.asarray(noise))

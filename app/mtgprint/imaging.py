@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageCms, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
 from . import config
 
@@ -205,6 +205,52 @@ def _flatten(im: Image.Image, fill_corners: bool) -> Image.Image:
     return im.convert("RGB")
 
 
+CORNER_BOX = 0.08        # untersuchter Eckbereich (Anteil der Bildbreite); Rundung ≈ 4,7 %
+CORNER_MAX_AREA = 0.35   # mehr als das ist kein Eck-Hintergrund mehr, sondern Bildinhalt
+CORNER_MIN_DIFF = 80     # Ecke muss sich deutlich vom Kartenrand unterscheiden (Summe |ΔRGB|)
+CORNER_EDGE_RUN = 0.012  # Hintergrund muss so weit an beiden Kanten entlanglaufen
+CORNER_MAX_STD = 14      # ... und nahezu einfarbig sein (JPEG-Rauschen erlaubt)
+
+
+def _fill_baked_corners(im: Image.Image) -> Image.Image:
+    """Abgerundete Ecken mit eingebackenem Hintergrund (z.B. weiß bei Scryfall-JPGs) mit
+    der Randfarbe füllen – sonst bleiben nach dem Schneiden helle Ecken stehen und der
+    künstliche Bleed zieht sie nach außen.
+
+    Pro Ecke wird ab dem Eckpixel die zusammenhängende Fläche ähnlicher Farbe gesucht
+    (nur im kleinen Eckbereich) und durch die Randfarbe ersetzt (inkl. 2 px Kantenglättung).
+    """
+    w, h = im.size
+    box = max(4, round(min(w, h) * CORNER_BOX))
+    border = _border_color(im.convert("RGBA"))
+    out = im.copy()
+    sentinel = (1, 254, 3)
+    for cx, cy in ((0, 0), (w - box, 0), (0, h - box), (w - box, h - box)):
+        crop = im.crop((cx, cy, cx + box, cy + box))
+        seed = (0 if cx == 0 else box - 1, 0 if cy == 0 else box - 1)
+        seed_col = crop.getpixel(seed)
+        if sum(abs(a - b) for a, b in zip(seed_col, border)) < CORNER_MIN_DIFF:
+            continue  # Ecke hat schon Randfarbe (oder ist Teil eines Vollbilds)
+        filled = crop.copy()
+        ImageDraw.floodfill(filled, seed, sentinel, thresh=60)
+        a = np.asarray(filled)
+        orig = np.asarray(crop).astype(np.int16)
+        mask = np.all(a == sentinel, axis=-1) & ~np.all(orig == sentinel, axis=-1)
+        if not mask.any() or mask.mean() > CORNER_MAX_AREA:
+            continue
+        # Plausibel wie eine Rundung? Die Fläche läuft an BEIDEN Kanten ab der Ecke ein Stück
+        # entlang (Radius ≈ 4,7 % der Breite) und ist einfarbig (eingebackener Hintergrund).
+        k = max(3, round(min(w, h) * CORNER_EDGE_RUN))
+        mf = mask[::1 if cy == 0 else -1, ::1 if cx == 0 else -1]  # Ecke nach oben links drehen
+        if not (mf[0, :k].all() and mf[:k, 0].all()):
+            continue
+        if orig[mask].std(axis=0).max() > CORNER_MAX_STD:
+            continue
+        m = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))
+        out.paste(Image.new("RGB", (box, box), border), (cx, cy), m)
+    return out
+
+
 def _pad(im: Image.Image, px_x: int, px_y: int, mode: str) -> Image.Image:
     if px_x <= 0 and px_y <= 0:
         return im
@@ -248,6 +294,9 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     im = _flatten(im, bool(card.get("fill_corners", True)))
 
     synthetic = False
+    if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
+        # Bild ohne Padding: Kartenkante = Bildkante -> eingebackene runde Ecken füllen
+        im = _fill_baked_corners(im)
     if fx <= 0 and fy <= 0 and synthetic_bleed_mm > 0:
         px_per_mm_x = w / card_w_mm
         px_per_mm_y = h / card_h_mm
@@ -340,7 +389,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     st = path.stat()
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
-                          card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"), 4])
+                          card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"), 5])
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"
