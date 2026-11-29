@@ -1195,6 +1195,7 @@ async function renderCalibration() {
         <p class="hint">Gleiches Papier wie für die Karten verwenden${isFoil() ? '' : ' (Glossy II)'}. Gedruckt wird auf dem <b>${esc(printerLabel())}</b> mit dem gewählten Profil – so verfeinerst du die Kalibrierung schrittweise.</p>
         <div class="form" style="margin:8px 0"><label>Papier</label><select id="cal-paper">${CALIB_PAPERS.map(([k, l]) => `<option value="${k}" ${k === calibPaper ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         ${p.paper && p.paper !== calibPaper ? `<div class="alert warn">Dieses Profil wurde für „${esc(paperLabel(p.paper))}“ kalibriert.</div>` : ''}
+        <p class="hint"><b>Rand prüfen:</b> Die Messlinien und die vier Skalen „Rand (mm)“ laufen bis zur Blattkante. Wo sie auf dem Ausdruck aufhören, beginnt der nicht bedruckbare Rand des Druckers – an der Skala direkt in mm ablesbar.</p>
         <label class="chk"><input type="checkbox" id="cal-uncal"> Ohne Korrektur drucken (Neustart der Kalibrierung)</label>
         <div class="btn-row" style="margin-top:10px">
           <button class="btn primary" data-action="cal-print">🖨 Drucken</button>

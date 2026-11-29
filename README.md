@@ -163,7 +163,11 @@ Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus
    Die App berechnet Versatz und Maßstab je Achse und korrigiert ab dann jede Seite.
 4. Erneut drucken und messen verfeinert das Ergebnis (die Messung wird mit der aktiven
    Korrektur verrechnet). Feinjustage per ±-Buttons ist ebenfalls möglich.
-5. **Probeschnitt** drucken: farbige 63 × 88-mm-Felder mit Schnittmarken und einem
+5. **Rand prüfen:** Die Messlinien und die vier Skalen „Rand (mm)“ (je eine pro Kante, Striche
+   im 1-mm-Abstand ab Blattkante) laufen bis an den Papierrand. Wo sie auf dem Ausdruck enden,
+   beginnt der nicht bedruckbare Rand des Druckers – so sieht man je Kante, wie nah er an den
+   Rand druckt (für Inkjet und Laserdrucker getrennt).
+6. **Probeschnitt** drucken: farbige 63 × 88-mm-Felder mit Schnittmarken und einem
    Innenrahmen 3 mm vom Rand. Nach 8 Schnitten muss jede Karte exakt so groß wie eine
    echte Karte sein, der Innenrahmen überall 3 mm Abstand haben und kein Streifen der
    Nachbarfarbe sichtbar sein.
