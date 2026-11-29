@@ -173,6 +173,7 @@ async function openProject(id, keepHistory = false) {
 function setProject(p) {
   S.project = p;
   S.geo = p.geometry;
+  if (S.info && S.settings) renderSwitches();  // Abstand im Umschalter hängt vom Papier ab
 }
 
 // ------------------------------------------------------------------ Projekt-Mutationen (mit Undo)
@@ -443,8 +444,8 @@ function layoutFormHTML(l, prefix) {
     ${num('card_h', 'Kartenhöhe', 0.1, 'mm', 'Original Magic: 63 × 88 mm')}
     ${num('cols', 'Spalten', 1, '', '')}
     ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
-    <label>Abstand</label><div><b>${fmt(curSpacing().gap)} mm</b> <span class="muted">(${esc(curSpacing().name)})</span></div>
-    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. 0 = Karten stoßen aneinander (8 Schnitte), &gt;0 = Puffer mit Bleed gefüllt, doppelte Schnitte. Werte unter Einstellungen.</div>
+    <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
+    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand.</div>
     <h4>Bleed & Position</h4>
     ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
     ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
@@ -1359,11 +1360,6 @@ function renderSettings() {
     <label>Padding</label><select id="su-mode">${Object.entries(S.info.bleed_modes).map(([k, v]) => `<option value="${k}" ${k === d.bleed_mode ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
     <label class="chk full"><input type="checkbox" id="su-corners" ${d.fill_corners ? 'checked' : ''}> Transparente Ecken füllen</label>
     <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label></div>`;
-  const sp = S.settings.spacing.presets;
-  $('#settings-spacing').innerHTML = `<div class="form">${['a', 'b'].map((k) => `
-    <label>Einstellung ${k.toUpperCase()}</label><input type="text" id="sp-${k}-name" maxlength="40" value="${esc(sp[k].name)}">
-    <label>Abstand ${k.toUpperCase()}</label><div class="unit"><input type="number" id="sp-${k}-gap" min="0" max="20" step="0.1" value="${sp[k].gap}"> mm</div>`).join('')}
-    <div class="note">0 mm = Karten stoßen aneinander (8 Schnitte bei A4). Aktiv: <b>${esc(curSpacing().name)}</b>.</div></div>`;
   $('#settings-info').innerHTML = `<h2>System</h2><div class="kv">
     <div>Version</div><div>${esc(S.info.version)}</div>
     ${Object.values(S.info.printers).map((pr) => `<div>${esc(pr.label)}</div><div><code>${esc(pr.uri || 'nicht gesetzt')}</code></div>`).join('')}
@@ -1378,15 +1374,18 @@ const isFoil = () => curPrinter() === 'laser';
 const printerLabel = () => (S.info && S.info.printers[curPrinter()] ? S.info.printers[curPrinter()].label : 'Drucker');
 const envVar = () => (isFoil() ? 'LASER_PRINTER_IP' : 'PRINTER_IP');
 const modeTag = () => `<span class="mode-tag ${isFoil() ? 'foil' : ''}">${esc(S.info.mode_labels[S.settings.mode] || '')}</span>`;
-const curSpacing = () => S.settings.spacing.presets[S.settings.spacing.active];
+const spacingLabel = () => S.info.spacing_modes[S.settings.spacing] || S.settings.spacing;
+const gapText = (x, y) => (Math.abs(x - y) < 0.05 ? `${fmt(x)} mm` : `${fmt(x)} × ${fmt(y)} mm`);
 
 function renderSwitches() {
   $$('#seg-mode [data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === S.settings.mode));
-  const sp = S.settings.spacing;
+  const mg = S.project && S.project.max_gap;
   $$('#seg-spacing [data-spacing]').forEach((b) => {
-    const pr = sp.presets[b.dataset.spacing];
-    b.innerHTML = `${esc(pr.name)} <small>${fmt(pr.gap)} mm</small>`;
-    b.classList.toggle('active', b.dataset.spacing === sp.active);
+    const k = b.dataset.spacing;
+    const sub = k === 'seamless' ? '0 mm' : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
+    b.innerHTML = `${k === 'max' ? 'Max. Abstand' : esc(S.info.spacing_modes[k])} <small>${sub}</small>`;
+    b.title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)' : 'Karten stoßen aneinander';
+    b.classList.toggle('active', k === S.settings.spacing);
   });
   document.body.classList.toggle('mode-foil', isFoil());
 }
@@ -1404,15 +1403,15 @@ async function setMode(mode) {
 }
 
 async function setSpacing(key) {
-  if (key === S.settings.spacing.active) return;
+  if (key === S.settings.spacing) return;
   await flushSave();
-  const r = await guard(() => api('PATCH', '/api/settings', { spacing: { active: key } }));
+  const r = await guard(() => api('PATCH', '/api/settings', { spacing: key }));
   if (!r) return;
   S.settings = r;
   renderSwitches();
   await openProject(S.project.id, true);  // neue Geometrie (ggf. neu umgebrochen)
   if (S.view !== 'editor') refreshView();
-  toast(`Abstand: ${curSpacing().name} (${fmt(curSpacing().gap)} mm)`, 'ok');
+  toast(`Abstand: ${spacingLabel()} (${gapText(S.geo.gap_x, S.geo.gap_y)})`, 'ok');
 }
 
 function uiPrefs() {
@@ -1532,16 +1531,6 @@ const ACTIONS = {
   'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {}, printer: curPrinter() }), 'Zurückgesetzt'); renderPrinter(); },
   'printer-diagnostics': showDiagnostics,
   'cancel-all': async () => { await guard(() => api('POST', `/api/printer/jobs/cancel-all?printer=${curPrinter()}`), 'Abgebrochen'); renderJobs(); },
-  'settings-save-spacing': async () => {
-    const presets = {};
-    ['a', 'b'].forEach((k) => { presets[k] = { name: $(`#sp-${k}-name`).value.trim(), gap: Number($(`#sp-${k}-gap`).value) || 0 }; });
-    await flushSave();
-    const r = await guard(() => api('PATCH', '/api/settings', { spacing: { presets } }), 'Abstand-Einstellungen gespeichert');
-    if (!r) return;
-    S.settings = r;
-    renderSwitches(); renderSettings();
-    await openProject(S.project.id, true);
-  },
   'config-export': showConfigExport,
   'settings-save-layout': async () => {
     const r = await guard(() => api('PATCH', '/api/settings', { default_layout: readLayoutForm($('#settings-layout')) }), 'Gespeichert');

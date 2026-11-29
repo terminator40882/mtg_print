@@ -11,7 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import calibration, config
-from .layout import DEFAULT_LAYOUT, apply_spacing, normalize_layout, reflow, slots_per_page
+from .layout import DEFAULT_LAYOUT, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
 
@@ -20,7 +20,6 @@ _lock = threading.RLock()
 # settings.json hat immer Vorrang.
 DEFAULTS_FILE = Path(__file__).parent / "defaults.json"
 
-SPACING_KEYS = ("a", "b")
 
 BUILTIN_SETTINGS = {
     "default_layout": DEFAULT_LAYOUT,
@@ -37,13 +36,7 @@ BUILTIN_SETTINGS = {
         "use_calibration": True,
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
-    "spacing": {                # Navbar: Abstand zwischen den Karten, global für alle Projekte
-        "active": "a",
-        "presets": {
-            "a": {"name": "Lückenlos", "gap": 0.0},
-            "b": {"name": "Mit Abstand", "gap": 3.0},
-        },
-    },
+    "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand), global
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
     "ui": {},                   # Browser-Einstellungen (Zoom, Schnittlinien, Bleed) als Rückfallwert
@@ -88,27 +81,16 @@ def _migrate(s: dict) -> dict:
     for prof in s.get("profiles", []):
         if prof.get("id") != "default":
             prof.setdefault("printer", "inkjet")
+    if isinstance(s.get("spacing"), dict):  # früher: zwei frei einstellbare Abstände A/B
+        s["spacing"] = "max" if s["spacing"].get("active") == "b" else "seamless"
     return s
 
 
 def _sanitize(s: dict) -> dict:
     if s.get("mode") not in config.MODES:
         s["mode"] = "normal"
-    sp = s["spacing"]
-    if sp.get("active") not in SPACING_KEYS:
-        sp["active"] = "a"
-    presets = sp.setdefault("presets", {})
-    for k in SPACING_KEYS:
-        d = DEFAULT_SETTINGS["spacing"]["presets"].get(k, BUILTIN_SETTINGS["spacing"]["presets"][k])
-        cur = presets.get(k) if isinstance(presets.get(k), dict) else {}
-        try:
-            gap = float(cur.get("gap", d["gap"]))
-        except (TypeError, ValueError):
-            gap = d["gap"]
-        presets[k] = {"name": str(cur.get("name") or d["name"])[:40], "gap": round(min(max(gap, 0.0), 20.0), 2)}
-    for k in list(presets):
-        if k not in SPACING_KEYS:
-            presets.pop(k)
+    if s.get("spacing") not in SPACING_MODES:
+        s["spacing"] = "seamless"
     ids = {p["id"] for p in s["profiles"]}
     obp = s["print"].setdefault("options_by_printer", {})
     ap = s["active_profile"] if isinstance(s.get("active_profile"), dict) else {}
@@ -177,12 +159,9 @@ def update_settings(patch: dict) -> dict:
             elif k == "mode":
                 if v in config.MODES:  # ungültige Werte ignorieren
                     s[k] = v
-            elif k == "spacing" and isinstance(v, dict):
-                if v.get("active") in SPACING_KEYS:
-                    s[k]["active"] = v["active"]
-                for pk, pv in (v.get("presets") or {}).items():
-                    if pk in s[k]["presets"] and isinstance(pv, dict):
-                        s[k]["presets"][pk].update(pv)
+            elif k == "spacing":
+                if v in SPACING_MODES:  # ungültige Werte ignorieren
+                    s[k] = v
             elif isinstance(DEFAULT_SETTINGS[k], dict) and isinstance(v, dict):
                 s[k].update(v)
             else:
@@ -196,16 +175,15 @@ def mode_printer(s: dict | None = None) -> str:
     return config.MODES.get(s.get("mode"), config.DEFAULT_PRINTER)
 
 
-def spacing_gap(s: dict | None = None) -> float:
-    """Kartenabstand der aktiven Abstand-Einstellung (mm)."""
+def spacing_mode(s: dict | None = None) -> str:
+    """Aktive Abstand-Einstellung: "seamless" oder "max"."""
     s = s or get_settings()
-    sp = s["spacing"]
-    return float(sp["presets"][sp["active"]]["gap"])
+    return s["spacing"] if s.get("spacing") in SPACING_MODES else "seamless"
 
 
 def effective_layout(layout: dict | None, s: dict | None = None) -> dict:
     """Projekt-Layout mit dem globalen Kartenabstand (Navbar-Umschalter)."""
-    return apply_spacing(layout, spacing_gap(s))
+    return apply_spacing(layout, spacing_mode(s))
 
 
 def get_profile(profile_id: str | None, printer: str | None = None) -> dict | None:

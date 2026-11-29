@@ -31,22 +31,28 @@ def test_migrates_single_printer_settings():
     assert "options" not in s["print"]
     assert s["active_profile"] == {"inkjet": "abc12345", "laser": "default"}
     assert next(p for p in s["profiles"] if p["id"] == "abc12345")["printer"] == "inkjet"
-    assert s["mode"] == "normal" and s["spacing"]["active"] == "a"
+    assert s["mode"] == "normal" and s["spacing"] == "seamless"
+
+
+def test_migrates_old_spacing_presets():
+    config.SETTINGS_FILE.write_text(json.dumps({"spacing": {"active": "b", "presets": {"b": {"gap": 3}}}}))
+    assert storage.get_settings()["spacing"] == "max"
+    config.SETTINGS_FILE.write_text(json.dumps({"spacing": {"active": "a"}}))
+    assert storage.get_settings()["spacing"] == "seamless"
 
 
 def test_defaults_file_merged(tmp_path, monkeypatch):
     f = tmp_path / "defaults.json"
-    f.write_text(json.dumps({"mode": "foil", "spacing": {"active": "b", "presets": {"b": {"gap": 4.5}}},
+    f.write_text(json.dumps({"mode": "foil", "spacing": "max", "upload_defaults": {"bleed_mode": "none"},
                              "last_project": "xyz", "_meta": {"x": 1}}))
     monkeypatch.setattr(storage, "DEFAULTS_FILE", f)
     d = storage.load_defaults()
-    assert d["mode"] == "foil"
-    assert d["spacing"]["presets"]["b"] == {"name": "Mit Abstand", "gap": 4.5}
-    assert d["spacing"]["presets"]["a"]["gap"] == 0.0
+    assert d["mode"] == "foil" and d["spacing"] == "max"
+    assert d["upload_defaults"]["bleed_mode"] == "none" and d["upload_defaults"]["fill_corners"] is True
     assert d["last_project"] is None and "_meta" not in d
     monkeypatch.setattr(storage, "DEFAULT_SETTINGS", d)
     s = storage.get_settings()  # keine settings.json -> Defaults gelten
-    assert s["mode"] == "foil" and storage.spacing_gap(s) == 4.5
+    assert s["mode"] == "foil" and storage.spacing_mode(s) == "max"
     assert storage.mode_printer(s) == "laser"
 
 
@@ -57,17 +63,21 @@ def test_spacing_toggle_changes_geometry_and_pdf():
         c.post("/api/cards/upload", data={"project_id": pid, "quantity": "1"}, files=files)
         p = c.get(f"/api/projects/{pid}").json()
         assert p["geometry"]["num_cuts"] == 8 and p["layout"]["gap"] == 0
-        s = c.patch("/api/settings", json={"spacing": {"active": "b"}}).json()
-        assert s["spacing"]["active"] == "b"
+        assert p["max_gap"] == {"x": 7.0, "y": 11.0}
+        s = c.patch("/api/settings", json={"spacing": "max"}).json()
+        assert s["spacing"] == "max"
         p = c.get(f"/api/projects/{pid}").json()
-        assert p["layout"]["gap"] == 3.0 and p["geometry"]["num_cuts"] == 12
+        g = p["geometry"]
+        assert p["layout"]["spread"] and g["num_cuts"] == 12
+        assert (g["gap_x"], g["gap_y"]) == (7.0, 11.0)
+        assert g["slots"][0]["x"] == pytest.approx(3.5) and g["slots"][0]["y"] == pytest.approx(5.5)
         assert len(p["pages"]) == 1 and sum(1 for x in p["pages"][0] if x) == 9
         r = c.post(f"/api/projects/{pid}/pdf", json={})
         assert r.status_code == 200 and r.json()["cards"] == 9
-        # Werte der Einstellungen werden begrenzt, unbekannte Einstellung ignoriert
-        s = c.patch("/api/settings", json={"spacing": {"active": "x", "presets": {"b": {"gap": 99}}}}).json()
-        assert s["spacing"]["active"] == "b" and s["spacing"]["presets"]["b"]["gap"] == 20.0
-        s = c.patch("/api/settings", json={"spacing": {"active": "a"}, "mode": "nope"}).json()
+        # ungültige Werte werden ignoriert
+        s = c.patch("/api/settings", json={"spacing": "x"}).json()
+        assert s["spacing"] == "max"
+        s = c.patch("/api/settings", json={"spacing": "seamless", "mode": "nope"}).json()
         assert s["mode"] == "normal"
         assert c.get(f"/api/projects/{pid}").json()["geometry"]["num_cuts"] == 8
 

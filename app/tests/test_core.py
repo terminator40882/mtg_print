@@ -264,3 +264,23 @@ def test_corner_fill_leaves_image_content_alone(tmp_path):
     r = imaging.prepare(p, {"bleed_mode": "none", "fill_corners": True})
     px = round(r.fx * r.image.size[0])
     assert np.array_equal(np.asarray(r.image.crop((px, px, px + 745, px + 1040))), np.asarray(noise))
+
+
+def test_max_spacing_divides_paper_into_equal_fields():
+    """Maximaler Abstand: A4 in 3×3 Felder à 70×99 mm, Karte mittig je Feld."""
+    g = layout.geometry(layout.apply_spacing({}, "max"))
+    assert (g["cols"], g["rows"]) == (3, 3)
+    assert (g["gap_x"], g["gap_y"]) == (7.0, 11.0)
+    xs = sorted({s["x"] for s in g["slots"]})
+    ys = sorted({s["y"] for s in g["slots"]})
+    assert xs == pytest.approx([3.5, 73.5, 143.5]) and ys == pytest.approx([5.5, 104.5, 203.5])
+    assert g["margins"]["l"] == pytest.approx(3.5) and g["margins"]["b"] == pytest.approx(5.5)
+    mid = g["slots"][4]["bleed"]
+    assert (mid["l"], mid["t"]) == (3.5, 5.5)
+    assert g["num_cuts"] == 12
+    # gleiche Kartenzahl wie nahtlos -> beim Umschalten bricht nichts um
+    assert layout.slots_per_page(layout.apply_spacing({}, "max")) == layout.slots_per_page(layout.normalize_layout({}))
+    assert layout.geometry(layout.apply_spacing({}, "seamless"))["gap_x"] == 0.0
+    # 13x18 randlos 2x2
+    g = layout.geometry(layout.apply_spacing(layout.PRESETS["13x18-borderless"]["layout"], "max"))
+    assert g["gap_x"] == pytest.approx(0.5) and g["gap_y"] == pytest.approx(0.9, abs=1e-3)

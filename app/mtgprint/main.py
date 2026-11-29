@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage
-from .layout import PRESETS, geometry, normalize_layout, paper_key, reflow, slots_per_page
+from .layout import PRESETS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("mtgprint")
@@ -88,6 +88,7 @@ def info():
                      for pid, cfg in config.PRINTERS.items()},
         "modes": config.MODES,
         "mode_labels": config.MODE_LABELS,
+        "spacing_modes": SPACING_MODES,
         "bleed_modes": imaging.BLEED_MODES,
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
@@ -407,6 +408,8 @@ def _project_out(p: dict) -> dict:
     out = dict(p)
     out["layout"] = storage.effective_layout(p["layout"], s)
     out["geometry"] = _geometry(p["layout"], s)
+    mg = geometry(apply_spacing(p["layout"], "max"))
+    out["max_gap"] = {"x": mg["gap_x"], "y": mg["gap_y"]}  # für die Anzeige im Umschalter
     return out
 
 
