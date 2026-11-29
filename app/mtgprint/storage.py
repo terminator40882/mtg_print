@@ -11,11 +11,18 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import calibration, config
-from .layout import DEFAULT_LAYOUT, normalize_layout, reflow, slots_per_page
+from .layout import DEFAULT_LAYOUT, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
 
-DEFAULT_SETTINGS = {
+# Mitgelieferte Standardwerte (Format = Export aus "Einstellungen → Konfiguration
+# exportieren"). Werden über DEFAULT_SETTINGS gelegt; eine vorhandene
+# settings.json hat immer Vorrang.
+DEFAULTS_FILE = Path(__file__).parent / "defaults.json"
+
+SPACING_KEYS = ("a", "b")
+
+BUILTIN_SETTINGS = {
     "default_layout": DEFAULT_LAYOUT,
     "upload_defaults": {
         "bleed_mode": "mpc",
@@ -25,13 +32,94 @@ DEFAULT_SETTINGS = {
         "bleed_fill": "edge",
     },
     "print": {
-        "options": {},          # CUPS/PPD-Optionen, z.B. {"MediaType": "PhotographicGlossy"}
+        # CUPS/PPD-Optionen je Drucker, z.B. {"inkjet": {"MediaType": "PhotographicGlossy"}}
+        "options_by_printer": {pid: {} for pid in config.PRINTERS},
         "use_calibration": True,
     },
+    "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
+    "spacing": {                # Navbar: Abstand zwischen den Karten, global für alle Projekte
+        "active": "a",
+        "presets": {
+            "a": {"name": "Lückenlos", "gap": 0.0},
+            "b": {"name": "Mit Abstand", "gap": 3.0},
+        },
+    },
     "profiles": [calibration.DEFAULT_PROFILE],
-    "active_profile": "default",
+    "active_profile": {pid: "default" for pid in config.PRINTERS},
+    "ui": {},                   # Browser-Einstellungen (Zoom, Schnittlinien, Bleed) als Rückfallwert
     "last_project": None,
 }
+
+
+def _deep_merge(base, over):
+    if isinstance(base, dict) and isinstance(over, dict):
+        out = deepcopy(base)
+        for k, v in over.items():
+            out[k] = _deep_merge(base.get(k), v) if k in base else deepcopy(v)
+        return out
+    return deepcopy(over)
+
+
+def load_defaults() -> dict:
+    """DEFAULT_SETTINGS = eingebaute Werte + defaults.json (falls vorhanden)."""
+    try:
+        extra = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        extra = {}
+    if not isinstance(extra, dict):
+        extra = {}
+    extra = {k: v for k, v in extra.items() if k in BUILTIN_SETTINGS and k != "last_project"}
+    return _deep_merge(BUILTIN_SETTINGS, extra)
+
+
+DEFAULT_SETTINGS = load_defaults()
+
+
+def _migrate(s: dict) -> dict:
+    """Einstellungen älterer Versionen (ein Drucker) auf mehrere Drucker umstellen."""
+    pr = s.setdefault("print", {})
+    if "options" in pr:  # früher: ein Satz Optionen für den einzigen Drucker
+        old = pr.pop("options") or {}
+        obp = pr.setdefault("options_by_printer", {})
+        if old and not obp.get("inkjet"):
+            obp["inkjet"] = old
+    if isinstance(s.get("active_profile"), str):
+        s["active_profile"] = {"inkjet": s["active_profile"]}
+    for prof in s.get("profiles", []):
+        if prof.get("id") != "default":
+            prof.setdefault("printer", "inkjet")
+    return s
+
+
+def _sanitize(s: dict) -> dict:
+    if s.get("mode") not in config.MODES:
+        s["mode"] = "normal"
+    sp = s["spacing"]
+    if sp.get("active") not in SPACING_KEYS:
+        sp["active"] = "a"
+    presets = sp.setdefault("presets", {})
+    for k in SPACING_KEYS:
+        d = DEFAULT_SETTINGS["spacing"]["presets"].get(k, BUILTIN_SETTINGS["spacing"]["presets"][k])
+        cur = presets.get(k) if isinstance(presets.get(k), dict) else {}
+        try:
+            gap = float(cur.get("gap", d["gap"]))
+        except (TypeError, ValueError):
+            gap = d["gap"]
+        presets[k] = {"name": str(cur.get("name") or d["name"])[:40], "gap": round(min(max(gap, 0.0), 20.0), 2)}
+    for k in list(presets):
+        if k not in SPACING_KEYS:
+            presets.pop(k)
+    ids = {p["id"] for p in s["profiles"]}
+    obp = s["print"].setdefault("options_by_printer", {})
+    ap = s["active_profile"] if isinstance(s.get("active_profile"), dict) else {}
+    for pid in config.PRINTERS:
+        obp.setdefault(pid, {})
+        if ap.get(pid) not in ids:
+            ap[pid] = "default"
+    s["active_profile"] = ap
+    if not isinstance(s.get("ui"), dict):
+        s["ui"] = {}
+    return s
 
 
 def _read(path: Path, default):
@@ -59,17 +147,17 @@ def _write(path: Path, data) -> None:
 # ---------------------------------------------------------------------------
 def get_settings() -> dict:
     with _lock:
-        s = _read(config.SETTINGS_FILE, DEFAULT_SETTINGS)
+        s = _migrate(_read(config.SETTINGS_FILE, DEFAULT_SETTINGS))
         for k, v in DEFAULT_SETTINGS.items():
             if k not in s:
                 s[k] = deepcopy(v)
-            elif isinstance(v, dict):
+            elif isinstance(v, dict) and isinstance(s[k], dict):
                 for k2, v2 in v.items():
                     s[k].setdefault(k2, deepcopy(v2))
         s["default_layout"] = normalize_layout(s["default_layout"])
         if not any(p["id"] == "default" for p in s["profiles"]):
             s["profiles"].insert(0, deepcopy(calibration.DEFAULT_PROFILE))
-        return s
+        return _sanitize(s)
 
 
 def save_settings(s: dict) -> dict:
@@ -86,16 +174,44 @@ def update_settings(patch: dict) -> dict:
                 continue
             if k == "default_layout":
                 s[k] = normalize_layout({**s[k], **v})
+            elif k == "mode":
+                if v in config.MODES:  # ungültige Werte ignorieren
+                    s[k] = v
+            elif k == "spacing" and isinstance(v, dict):
+                if v.get("active") in SPACING_KEYS:
+                    s[k]["active"] = v["active"]
+                for pk, pv in (v.get("presets") or {}).items():
+                    if pk in s[k]["presets"] and isinstance(pv, dict):
+                        s[k]["presets"][pk].update(pv)
             elif isinstance(DEFAULT_SETTINGS[k], dict) and isinstance(v, dict):
                 s[k].update(v)
             else:
                 s[k] = v
-        return save_settings(s)
+        return save_settings(_sanitize(s))
 
 
-def get_profile(profile_id: str | None) -> dict | None:
+def mode_printer(s: dict | None = None) -> str:
+    """Drucker, der zum aktuell gewählten Druckmodus gehört."""
+    s = s or get_settings()
+    return config.MODES.get(s.get("mode"), config.DEFAULT_PRINTER)
+
+
+def spacing_gap(s: dict | None = None) -> float:
+    """Kartenabstand der aktiven Abstand-Einstellung (mm)."""
+    s = s or get_settings()
+    sp = s["spacing"]
+    return float(sp["presets"][sp["active"]]["gap"])
+
+
+def effective_layout(layout: dict | None, s: dict | None = None) -> dict:
+    """Projekt-Layout mit dem globalen Kartenabstand (Navbar-Umschalter)."""
+    return apply_spacing(layout, spacing_gap(s))
+
+
+def get_profile(profile_id: str | None, printer: str | None = None) -> dict | None:
+    """Profil per ID; ohne ID das aktive Profil des Druckers."""
     s = get_settings()
-    pid = profile_id or s["active_profile"]
+    pid = profile_id or s["active_profile"].get(config.printer_id(printer), "default")
     for p in s["profiles"]:
         if p["id"] == pid:
             return p
@@ -153,7 +269,7 @@ def get_project(pid: str) -> dict:
             raise KeyError(pid)
         data = json.loads(path.read_text(encoding="utf-8"))
         data["layout"] = normalize_layout(data.get("layout"))
-        per = slots_per_page(data["layout"])
+        per = slots_per_page(effective_layout(data["layout"]))
         pages = data.get("pages") or [[None] * per]
         if any(len(p) != per for p in pages):
             pages = reflow(pages, per)
@@ -165,7 +281,7 @@ def save_project(data: dict) -> dict:
     with _lock:
         data["updated"] = time.time()
         data["layout"] = normalize_layout(data.get("layout"))
-        per = slots_per_page(data["layout"])
+        per = slots_per_page(effective_layout(data["layout"]))
         pages = data.get("pages") or [[None] * per]
         if any(len(p) != per for p in pages):
             pages = reflow(pages, per)
@@ -182,7 +298,7 @@ def create_project(name: str, layout: dict | None = None) -> dict:
         "name": name or "Neues Projekt",
         "created": time.time(),
         "layout": lay,
-        "pages": [[None] * slots_per_page(lay)],
+        "pages": [[None] * slots_per_page(effective_layout(lay, s))],
     }
     return save_project(data)
 

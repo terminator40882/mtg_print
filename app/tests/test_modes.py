@@ -1,0 +1,120 @@
+"""Druckmodus (Inkjet / Laser), globaler Kartenabstand, Konfig-Export, Migration."""
+import io
+import json
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from mtgprint import config, storage
+from mtgprint.main import app
+
+
+def _png(color=(200, 0, 0)):
+    buf = io.BytesIO()
+    Image.new("RGB", (822, 1122), color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_migrates_single_printer_settings():
+    config.SETTINGS_FILE.write_text(json.dumps({
+        "print": {"options": {"MediaType": "PhotographicGlossy"}, "use_calibration": True},
+        "profiles": [{"id": "default", "name": "Standard"},
+                     {"id": "abc12345", "name": "Glossy II", "offset_x": 0.4, "offset_y": 0.0,
+                      "scale_x": 1.0, "scale_y": 1.0}],
+        "active_profile": "abc12345",
+    }))
+    s = storage.get_settings()
+    assert s["print"]["options_by_printer"]["inkjet"] == {"MediaType": "PhotographicGlossy"}
+    assert s["print"]["options_by_printer"]["laser"] == {}
+    assert "options" not in s["print"]
+    assert s["active_profile"] == {"inkjet": "abc12345", "laser": "default"}
+    assert next(p for p in s["profiles"] if p["id"] == "abc12345")["printer"] == "inkjet"
+    assert s["mode"] == "normal" and s["spacing"]["active"] == "a"
+
+
+def test_defaults_file_merged(tmp_path, monkeypatch):
+    f = tmp_path / "defaults.json"
+    f.write_text(json.dumps({"mode": "foil", "spacing": {"active": "b", "presets": {"b": {"gap": 4.5}}},
+                             "last_project": "xyz", "_meta": {"x": 1}}))
+    monkeypatch.setattr(storage, "DEFAULTS_FILE", f)
+    d = storage.load_defaults()
+    assert d["mode"] == "foil"
+    assert d["spacing"]["presets"]["b"] == {"name": "Mit Abstand", "gap": 4.5}
+    assert d["spacing"]["presets"]["a"]["gap"] == 0.0
+    assert d["last_project"] is None and "_meta" not in d
+    monkeypatch.setattr(storage, "DEFAULT_SETTINGS", d)
+    s = storage.get_settings()  # keine settings.json -> Defaults gelten
+    assert s["mode"] == "foil" and storage.spacing_gap(s) == 4.5
+    assert storage.mode_printer(s) == "laser"
+
+
+def test_spacing_toggle_changes_geometry_and_pdf():
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        files = [("files", (f"K{i}.png", _png((i * 20, 0, 0)), "image/png")) for i in range(9)]
+        c.post("/api/cards/upload", data={"project_id": pid, "quantity": "1"}, files=files)
+        p = c.get(f"/api/projects/{pid}").json()
+        assert p["geometry"]["num_cuts"] == 8 and p["layout"]["gap"] == 0
+        s = c.patch("/api/settings", json={"spacing": {"active": "b"}}).json()
+        assert s["spacing"]["active"] == "b"
+        p = c.get(f"/api/projects/{pid}").json()
+        assert p["layout"]["gap"] == 3.0 and p["geometry"]["num_cuts"] == 12
+        assert len(p["pages"]) == 1 and sum(1 for x in p["pages"][0] if x) == 9
+        r = c.post(f"/api/projects/{pid}/pdf", json={})
+        assert r.status_code == 200 and r.json()["cards"] == 9
+        # Werte der Einstellungen werden begrenzt, unbekannte Einstellung ignoriert
+        s = c.patch("/api/settings", json={"spacing": {"active": "x", "presets": {"b": {"gap": 99}}}}).json()
+        assert s["spacing"]["active"] == "b" and s["spacing"]["presets"]["b"]["gap"] == 20.0
+        s = c.patch("/api/settings", json={"spacing": {"active": "a"}, "mode": "nope"}).json()
+        assert s["mode"] == "normal"
+        assert c.get(f"/api/projects/{pid}").json()["geometry"]["num_cuts"] == 8
+
+
+def test_calibration_profiles_per_printer():
+    with TestClient(app) as c:
+        inkjet = c.post("/api/calibration/profiles", json={"name": "Glossy II", "printer": "inkjet"}).json()
+        laser = c.post("/api/calibration/profiles", json={"name": "Laser A4", "printer": "laser"}).json()
+        assert laser["printer"] == "laser"
+        cal = c.get("/api/calibration?printer=laser").json()
+        assert {p["id"] for p in cal["profiles"]} == {"default", laser["id"]}
+        assert cal["active"] == laser["id"]
+        cal = c.get("/api/calibration?printer=inkjet").json()
+        assert {p["id"] for p in cal["profiles"]} == {"default", inkjet["id"]}
+        assert cal["active"] == inkjet["id"]
+        # Laser-Profil kann nicht für den Inkjet aktiviert werden
+        r = c.post("/api/calibration/active", json={"id": laser["id"], "printer": "inkjet"})
+        assert r.status_code == 400
+        # Ohne Angabe gilt der Drucker des gespeicherten Modus
+        c.patch("/api/settings", json={"mode": "foil"})
+        assert c.get("/api/calibration").json()["printer"] == "laser"
+        c.delete(f"/api/calibration/profiles/{laser['id']}")
+        assert c.get("/api/calibration").json()["active"] == "default"
+
+
+def test_foil_print_without_laser_is_clean_error(monkeypatch):
+    monkeypatch.setitem(config.PRINTERS["laser"], "ip", "")
+    monkeypatch.setitem(config.PRINTERS["laser"], "uri", "")
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        c.post("/api/cards/upload", data={"project_id": pid, "quantity": "1"},
+               files=[("files", ("a.png", _png(), "image/png"))])
+        r = c.post(f"/api/projects/{pid}/print", json={"printer": "laser"})
+        assert r.status_code == 503 and "Laserdrucker" in r.json()["detail"]
+        st = c.get("/api/printer?printer=laser").json()
+        assert st["printer"] == "laser" and st["label"] == "Laserdrucker" and not st["configured"]
+
+
+def test_config_export():
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        c.get(f"/api/projects/{pid}")  # setzt last_project
+        c.patch("/api/settings", json={"mode": "foil", "ui": {"zoom": 1.4}})
+        c.post("/api/printer/options", json={"printer": "laser", "options": {"ColorModel": "Gray"}})
+        e = c.get("/api/config/export").json()
+        assert e["mode"] == "foil" and e["ui"] == {"zoom": 1.4}
+        assert e["print"]["options_by_printer"]["laser"] == {"ColorModel": "Gray"}
+        assert "spacing" in e and "profiles" in e and "default_layout" in e
+        assert "last_project" not in e and "laser" in e["_meta"]["printers"]
+        info = c.get("/api/info").json()
+        assert info["modes"] == {"normal": "inkjet", "foil": "laser"}
+        assert info["printers"]["laser"]["label"] == "Laserdrucker"

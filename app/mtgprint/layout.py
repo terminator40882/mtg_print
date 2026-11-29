@@ -91,8 +91,19 @@ def slots_per_page(layout: dict) -> int:
     return c * r
 
 
-def geometry(layout: dict) -> dict:
-    """Berechnet alle Rechtecke einer Seite (unabhängig von den Bildern)."""
+def apply_spacing(layout: dict | None, gap: float | None) -> dict:
+    """Layout mit dem Kartenabstand der globalen Abstand-Einstellung (Navbar)."""
+    out = normalize_layout(layout)
+    if gap is None:
+        return out
+    return normalize_layout({**out, "gap": gap})
+
+
+def geometry(layout: dict, margins: dict | None = None) -> dict:
+    """Berechnet alle Rechtecke einer Seite (unabhängig von den Bildern).
+
+    ``margins``: nicht bedruckbarer Rand des Druckers (Standard: Inkjet).
+    """
     layout = normalize_layout(layout)
     pw, ph = config.PAPER_SIZES_MM[layout["paper"]]
     cols, rows = grid_size(layout)
@@ -130,7 +141,7 @@ def geometry(layout: dict) -> dict:
 
     cuts_x = uniq([s["x"] for s in slots] + [s["x"] + cw for s in slots])
     cuts_y = uniq([s["y"] for s in slots] + [s["y"] + ch for s in slots])
-    pm = config.PRINTER_MARGINS_MM
+    pm = margins or config.PRINTER_MARGINS_MM
     margins = {"l": x0, "r": pw - x0 - grid_w, "t": y0, "b": ph - y0 - grid_h}
     if layout["borderless"]:
         fits = min(margins.values()) >= -1e-6
@@ -163,16 +174,17 @@ def reflow(pages: list[list], per_page: int) -> list[list]:
     return out
 
 
-# Fertige Voreinstellungen (in der Oberfläche als Buttons)
+# Fertige Voreinstellungen (in der Oberfläche als Buttons). Der Kartenabstand
+# kommt nicht von hier, sondern aus der globalen Abstand-Einstellung (Navbar).
 PRESETS = {
     "a4": {"label": "A4 · 9 Karten", "layout": {"paper": "A4", "borderless": False, "rotate_cards": False,
-                                                 "cols": 0, "rows": 0, "gap": 0.0, "offset_x": 0.0, "offset_y": 0.0}},
+                                                 "cols": 0, "rows": 0, "offset_x": 0.0, "offset_y": 0.0}},
     "13x18-borderless": {"label": "13×18 randlos · 4 Karten",
                          "layout": {"paper": "13x18", "borderless": True, "rotate_cards": False,
-                                    "cols": 2, "rows": 2, "gap": 0.0, "offset_x": 0.0, "offset_y": 0.0}},
+                                    "cols": 2, "rows": 2, "offset_x": 0.0, "offset_y": 0.0}},
     "13x18": {"label": "13×18 mit Rand · 2 Karten quer",
               "layout": {"paper": "13x18", "borderless": False, "rotate_cards": True,
-                         "cols": 1, "rows": 2, "gap": 0.0, "offset_x": 0.0, "offset_y": 0.0}},
+                         "cols": 1, "rows": 2, "offset_x": 0.0, "offset_y": 0.0}},
 }
 
 

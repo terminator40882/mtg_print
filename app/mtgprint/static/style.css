@@ -10,6 +10,7 @@
   --ok: #18a058;
   --warn: #e69b00;
   --bad: #d64545;
+  --foil: #e8b923;
   --page: #ffffff;
   --shadow: 0 1px 2px rgba(20, 24, 40, .06), 0 4px 16px rgba(20, 24, 40, .06);
   --radius: 10px;
@@ -36,6 +37,20 @@ code { background: #f1f2f6; padding: 1px 5px; border-radius: 4px; font-size: 12.
 .tabs button:hover { background: rgba(255,255,255,.08); color: #fff; }
 .tabs button.active { background: rgba(255,255,255,.14); color: #fff; }
 .status { display: flex; gap: 8px; }
+.switches { display: flex; gap: 8px; flex: none; }
+.seg { display: inline-flex; background: rgba(255,255,255,.08); border-radius: 9px; padding: 3px; gap: 2px; }
+.seg button { background: none; border: 0; color: #c5c9d6; padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; font-size: 13px; line-height: 1.15; }
+.seg button small { display: block; font-size: 10.5px; opacity: .75; }
+.seg button:hover { color: #fff; background: rgba(255,255,255,.08); }
+.seg button.active { background: var(--accent); color: #fff; }
+#seg-mode button[data-mode="foil"].active { background: var(--foil); color: #1d1600; }
+body.mode-foil .topbar { box-shadow: inset 0 -3px 0 var(--foil); }
+.mode-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-2); vertical-align: 2px; margin-left: 6px; }
+.mode-tag.foil { background: #fff4cc; color: #7a5a00; }
+@media (max-width: 1520px) {
+  .topbar { height: auto; flex-wrap: wrap; padding: 8px 16px; row-gap: 8px; }
+  .tabs { flex-basis: 100%; order: 3; }
+}
 .pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; background: rgba(255,255,255,.1); white-space: nowrap; cursor: pointer; }
 .pill.ok::before, .pill.bad::before, .pill.warn::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
 .pill.ok::before { background: var(--ok); }
