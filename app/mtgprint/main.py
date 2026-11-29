@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage
@@ -836,9 +836,28 @@ def cut_test(payload: dict = Body(default={})):
 # ---------------------------------------------------------------------------
 # Statische Oberfläche
 # ---------------------------------------------------------------------------
+def _asset_version(name: str) -> str:
+    """Kurzer Hash des Dateiinhalts – ändert sich mit jedem Update der Datei."""
+    return hashlib.sha1((STATIC_DIR / name).read_bytes()).hexdigest()[:10]
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    # app.js / style.css mit Inhalts-Hash verlinken: Nach einem Update lädt der Browser
+    # garantiert die neuen Dateien statt einer veralteten Version aus dem Cache.
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("app.js", "style.css"):
+        html = html.replace(f'"/static/{name}"', f'"/static/{name}?v={_asset_version(name)}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+class _RevalidatingStaticFiles(StaticFiles):
+    """Statische Dateien immer beim Server nachfragen (ETag), nie blind aus dem Cache."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+app.mount("/static", _RevalidatingStaticFiles(directory=STATIC_DIR), name="static")
