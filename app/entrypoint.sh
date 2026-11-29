@@ -31,4 +31,4 @@ else
   echo "Hinweis: LASER_PRINTER_IP ist nicht gesetzt – Folieren (Laserdrucker) ist deaktiviert."
 fi
 
-exec uvicorn mtgprint.main:app --host 0.0.0.0 --port "${APP_INTERNAL_PORT:-8080}" --proxy-headers
+exec uvicorn mtgprint.main:app --host 0.0.0.0 --port "${APP_INTERNAL_PORT:-8087}" --proxy-headers

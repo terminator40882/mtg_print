@@ -3,7 +3,7 @@
 #
 #   cp .env.example .env    # PRINTER_IP eintragen
 #   docker compose up -d --build
-#   -> http://localhost:8080
+#   -> http://localhost:8087
 services:
   mtg-print:
     build: ./app
@@ -11,7 +11,7 @@ services:
     container_name: mtg-print-studio
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:8080"
+      - "${APP_PORT:-8087}:8087"
     environment:
       PRINTER_IP: ${PRINTER_IP:-}
       PRINTER_URI: ${PRINTER_URI:-}

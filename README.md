@@ -21,7 +21,7 @@ cp .env.example .env        # PRINTER_IP (Inkjet) und LASER_PRINTER_IP eintragen
 docker compose up -d --build
 ```
 
-Danach **http://localhost:8080** öffnen (bzw. `http://<server-ip>:8080`).
+Danach **http://localhost:8087** öffnen (bzw. `http://<server-ip>:8087`).
 
 Alle Daten (Kartenbilder, Projekte, Kalibrierung, erzeugte PDFs) liegen in `./data`.
 
@@ -53,7 +53,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `LASER_PRINTER_URI` | – | optional komplette URI, überschreibt `LASER_PRINTER_IP` |
 | `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
 | `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
-| `APP_PORT` | `8080` | Port der Web-Oberfläche |
+| `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
 | `PRINT_INPUT_SLOT` | `auto` | Papierzufuhr, `auto` = Druckerstandard |
@@ -173,7 +173,7 @@ Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus
 ```bash
 cd app
 pip install -r requirements.txt pytest httpx pymupdf
-DATA_DIR=./data-dev uvicorn mtgprint.main:app --reload --port 8080
+DATA_DIR=./data-dev uvicorn mtgprint.main:app --reload --port 8087
 python -m pytest -q
 ```
 
