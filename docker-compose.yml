@@ -13,7 +13,7 @@ services:
     ports:
       - "${APP_PORT:-8087}:8087"
     environment:
-      PRINTER_IP: ${PRINTER_IP:-}
+      PRINTER_IP: ${PRINTER_IP:-192.168.1.130}
       PRINTER_URI: ${PRINTER_URI:-}
       PRINTER_QUEUE: ${PRINTER_QUEUE:-Canon_G650}
       PRINT_MEDIA_TYPE: ${PRINT_MEDIA_TYPE:-auto}

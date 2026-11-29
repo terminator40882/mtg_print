@@ -43,6 +43,18 @@ def test_auto_detect():
     assert imaging.bleed_fractions("auto", 745, 1040) == (0.0, 0.0)
 
 
+@pytest.mark.parametrize("w,h", [(745, 1040), (672, 936), (1490, 2080), (488, 680), (750, 1050)])
+def test_mpc_mode_detects_images_without_padding(w, h):
+    """Bilder ohne Padding (Scryfall & Co.) dürfen im MPC-Modus nicht um 0,12" beschnitten werden."""
+    assert imaging.bleed_fractions("mpc", w, h) == (0.0, 0.0)
+    assert imaging.bleed_fractions("mpc", h, w) == (0.0, 0.0)  # quer
+
+
+def test_mpc_mode_unknown_format_falls_back_to_template():
+    fx, _ = imaging.bleed_fractions("mpc", 800, 1000)  # passt zu nichts
+    assert fx == pytest.approx(0.12 / 2.74, rel=1e-6)
+
+
 @pytest.mark.parametrize("w,h,name,bleed_px", [
     (3288, 4488, "MPC-Vorlage", 144.0),   # exakt 1200 DPI
     (2192, 2992, "MPC-Vorlage", 96.0),    # exakt 800 DPI (Horned Loch-Whale)

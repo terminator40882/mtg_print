@@ -2,6 +2,8 @@
 import io
 import json
 
+import pytest
+
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -118,3 +120,50 @@ def test_config_export():
         info = c.get("/api/info").json()
         assert info["modes"] == {"normal": "inkjet", "foil": "laser"}
         assert info["printers"]["laser"]["label"] == "Laserdrucker"
+
+
+def _bordered_png(w, h):
+    """Bild ohne Padding: 1-px-grüner Rand außen, sonst blau – zum Nachmessen im PDF."""
+    from PIL import ImageDraw
+    im = Image.new("RGB", (w, h), (0, 0, 255))
+    ImageDraw.Draw(im).rectangle([0, 0, w - 1, h - 1], outline=(0, 200, 0), width=3)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _green_extent_mm(pdf_bytes, slot):
+    import fitz
+    import numpy as np
+    pix = fitz.open(stream=pdf_bytes, filetype="pdf")[0].get_pixmap(dpi=254)  # 10 px/mm
+    a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[..., :3].astype(int)
+    row = a[int((slot["y"] + 44) * 10)]
+    blue = np.where((row[:, 2] > 150) & (row[:, 0] < 80) & (row[:, 1] < 80))[0]
+    blue = blue[blue < (slot["x"] + 70) * 10]
+    return blue[0] / 10 - slot["x"], blue[-1] / 10 - slot["x"]
+
+
+def test_no_padding_image_not_cropped_and_reupload_updates_mode():
+    data = _bordered_png(745, 1040)
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        # Upload mit Standard "MPC-Fill": wird als "ohne Padding" erkannt, nicht beschnitten
+        r = c.post("/api/cards/upload", data={"bleed_mode": "mpc", "project_id": pid, "quantity": "1"},
+                   files=[("files", ("scry.png", data, "image/png"))]).json()
+        cid = r["added"][0]
+        card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
+        assert card["synthetic_bleed"] and card["bleed_mode"] == "mpc"
+        p = c.get(f"/api/projects/{pid}").json()
+        pdf = c.get(c.post(f"/api/projects/{pid}/pdf", json={}).json()["url"]).content
+        left, right = _green_extent_mm(pdf, p["geometry"]["slots"][0])
+        assert left == pytest.approx(0.3, abs=0.25) and right == pytest.approx(62.7, abs=0.25)
+        # Erneuter Upload mit "Kein Padding" übernimmt die Einstellung
+        r = c.post("/api/cards/upload", data={"bleed_mode": "none"},
+                   files=[("files", ("scry.png", data, "image/png"))]).json()
+        assert r["existing"] == [cid] and r["updated"] == [cid]
+        card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
+        assert card["bleed_mode"] == "none"
+        # nochmal gleich -> nichts zu aktualisieren
+        r = c.post("/api/cards/upload", data={"bleed_mode": "none"},
+                   files=[("files", ("scry.png", data, "image/png"))]).json()
+        assert r["updated"] == []

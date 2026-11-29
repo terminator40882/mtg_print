@@ -47,7 +47,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `PRINTER_IP` | – | IP des Inkjet (G650) |
+| `PRINTER_IP` | `192.168.1.130` | IP des Inkjet (G650) |
 | `PRINTER_URI` | – | optional komplette URI, überschreibt `PRINTER_IP` |
 | `LASER_PRINTER_IP` | `192.168.2.51` | IP des Laserdruckers (Folieren) |
 | `LASER_PRINTER_URI` | – | optional komplette URI, überschreibt `LASER_PRINTER_IP` |

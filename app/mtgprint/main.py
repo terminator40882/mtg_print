@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,9 @@ log = logging.getLogger("mtgprint")
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_ZIP_BYTES = 4 * 1024 ** 3
+DETECT_V = 4  # erhöhen, wenn sich die Bleed-Erkennung ändert -> Karten werden neu analysiert
+UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners")
+_upload_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -138,7 +142,7 @@ def _set_detection(card: dict, w: int, h: int) -> None:
     card["detected_convention"] = m["name"]
     card["detected_dpi"] = round(m["dpi"])
     card["detected_mismatch_pct"] = round(m["mismatch"] * 100, 3)
-    card["detect_v"] = 3
+    card["detect_v"] = DETECT_V
 
 
 def _refresh_card(card: dict) -> dict:
@@ -181,9 +185,30 @@ def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
     return _refresh_card(card)
 
 
+def _apply_upload_opts(card: dict, opts: dict) -> bool:
+    """Bereits vorhandenes Bild erneut hochgeladen: gewählte Padding-Einstellungen übernehmen.
+    Gibt True zurück, wenn sich etwas geändert hat (Karte wurde neu aufbereitet)."""
+    with _upload_lock:  # dasselbe Bild kann in einem Upload mehrfach vorkommen
+        return _apply_upload_opts_locked(card, opts)
+
+
+def _apply_upload_opts_locked(card: dict, opts: dict) -> bool:
+    changed = False
+    for k in UPLOAD_BLEED_KEYS:
+        if k == "bleed_mm" and opts.get("bleed_mode") != "custom":
+            continue  # die Breite zählt nur bei "Eigene Breite"
+        if k in opts and card.get(k) != opts[k]:
+            card[k] = opts[k]
+            changed = True
+    if changed:
+        _refresh_card(card)
+    return changed
+
+
 def _ingest(name: str, data: bytes, opts: dict, cards: dict) -> tuple[dict, bool]:
     digest = hashlib.sha1(data).hexdigest()[:16]
     if digest in cards:
+        _apply_upload_opts(cards[digest], opts)
         return cards[digest], False
     card = _build_card(name, data, opts, digest)
     cards[digest] = card
@@ -204,7 +229,7 @@ def _place(project: dict, ids: list[str]) -> int:
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
-    missing = [c for c in cards.values() if c.get("detect_v") != 3]
+    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))
@@ -228,7 +253,7 @@ def upload_cards(
     opts = {"bleed_mode": bleed_mode, "bleed_mm": bleed_mm, "fill_corners": fill_corners,
             "auto_rotate": auto_rotate}
     cards = storage.get_cards()
-    added, existing, errors, order = [], [], [], []
+    added, existing, updated, errors, order = [], [], [], [], []
 
     pending: list[tuple[str, bytes]] = []
 
@@ -263,7 +288,12 @@ def upload_cards(
         name, data = item
         digest = hashlib.sha1(data).hexdigest()[:16]
         if digest in cards:
-            return name, digest, None, None
+            # vorhandenes Bild: neue Padding-Einstellungen übernehmen (statt still zu ignorieren)
+            try:
+                return name, digest, ("updated" if _apply_upload_opts(cards[digest], opts) else None), None
+            except Exception as e:
+                log.exception("Aktualisieren fehlgeschlagen: %s", name)
+                return name, digest, None, e
         try:
             return name, digest, _build_card(name, data, opts, digest), None
         except Exception as e:
@@ -275,11 +305,13 @@ def upload_cards(
             if err:
                 errors.append(f"{Path(name).name}: {err}")
                 continue
-            if card and digest not in cards:
+            if isinstance(card, dict) and digest not in cards:
                 cards[digest] = card
                 added.append(digest)
             else:
                 existing.append(digest)
+                if card == "updated" and digest not in updated:
+                    updated.append(digest)
             order.append(digest)
     storage.save_cards(cards)
 
@@ -291,7 +323,7 @@ def upload_cards(
             ids.extend([cid] * quantity)
         placed = _place(project, ids)
         storage.save_project(project)
-    return {"added": added, "existing": existing, "errors": errors, "placed": placed}
+    return {"added": added, "existing": existing, "updated": updated, "errors": errors, "placed": placed}
 
 
 @app.patch("/api/cards/{card_id}")

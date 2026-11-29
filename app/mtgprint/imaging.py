@@ -120,7 +120,10 @@ def bleed_fractions(mode: str, w: int, h: int, custom_mm: float | None = None,
                     card_h_mm: float = config.DEFAULT_CARD_H_MM) -> tuple[float, float]:
     """Bleed-Anteil (fx, fy) pro Seite für ein Bild der Größe w x h (bereits rotiert)."""
     if mode in ("mpc", "auto"):
-        m = match_convention(w, h, include_none=(mode == "auto"))
+        # Auch im MPC-Modus werden eindeutige Bilder OHNE Padding (z.B. Scryfall 745x1040)
+        # erkannt – sonst würde die Karte um 0,12" pro Seite beschnitten und vergrößert.
+        # Echte MPC-Bilder passen nie zu einer Konvention ohne Bleed (>2 % Abweichung).
+        m = match_convention(w, h, include_none=True)
         if m["mismatch"] > MAX_MISMATCH and mode == "mpc":
             return _fractions_from_inches(config.MPC_BLEED_IN)  # unbekannt -> MPC-Vorlage
         if m["mismatch"] > MAX_MISMATCH:
@@ -337,7 +340,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     st = path.stat()
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
-                          card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"), 3])
+                          card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"), 4])
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"

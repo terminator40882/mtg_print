@@ -133,7 +133,8 @@ function cardWarnings(c) {
   if (c.dpi < 250) w.push({ cls: 'bad', text: `${c.dpi} DPI – unscharf` });
   else if (c.dpi < 300) w.push({ cls: 'warn', text: `${c.dpi} DPI` });
   const hasPad = !['none'].includes(c.bleed_mode);
-  if (c.suggested_mode === 'none' && hasPad && c.bleed_mode !== 'custom') w.push({ cls: 'warn', text: 'Sieht aus wie ohne Padding' });
+  // MPC/Auto erkennen Bilder ohne Padding selbst (künstlicher Bleed) – dann kein Warnhinweis
+  if (c.suggested_mode === 'none' && hasPad && !['custom', 'mpc', 'auto'].includes(c.bleed_mode)) w.push({ cls: 'warn', text: 'Sieht aus wie ohne Padding' });
   if (c.suggested_mode === 'mpc' && c.bleed_mode === 'none') w.push({ cls: 'warn', text: 'Sieht aus wie mit Padding' });
   if (['mpc', 'auto'].includes(c.bleed_mode) && c.detected_mismatch_pct > 0.5) {
     w.push({ cls: 'warn', text: 'Bildformat passt zu keiner Bleed-Konvention' });
@@ -142,6 +143,13 @@ function cardWarnings(c) {
     w.push({ cls: 'warn', text: `Bild passt eher zu ${c.detected_convention}` });
   }
   return w;
+}
+
+// Neutrale Hinweise (keine Warnung): z.B. automatisch erkanntes Bild ohne Padding
+function cardNotes(c) {
+  const n = [];
+  if (c.synthetic_bleed && c.bleed_mode !== 'none') n.push({ cls: 'ok', text: 'Ohne Padding erkannt – künstlicher Bleed' });
+  return n;
 }
 
 // ------------------------------------------------------------------ Daten laden
@@ -408,7 +416,7 @@ function renderSlotPanel() {
     box.innerHTML = head + '<div class="hint">Leerer Slot. Karte links anklicken, um sie hier einzusetzen (danach springt die Auswahl automatisch weiter).</div>';
     return;
   }
-  const warns = cardWarnings(card).map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`).join(' ');
+  const warns = [...cardWarnings(card), ...cardNotes(card)].map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`).join(' ');
   box.innerHTML = head + `<div class="slotinfo">${thumbHTML(card)}<div class="meta"><b>${esc(card.name)}</b>
       ${card.w}×${card.h}px · ${card.dpi} DPI<br>Padding: ${esc(S.info.bleed_modes[card.bleed_mode] || card.bleed_mode)}<br>${warns}</div></div>
     <div class="btn-col" style="margin-top:8px">
@@ -659,7 +667,7 @@ function renderLibrary() {
       `<span class="badge ${c.dpi < 250 ? 'bad' : c.dpi < 300 ? 'warn' : 'ok'}">${c.dpi} DPI</span>`,
       c.rotation ? `<span class="badge">↻ ${c.rotation}°</span>` : '',
       counts[c.id] ? `<span class="badge">${counts[c.id]}× im Projekt</span>` : '',
-      ...cardWarnings(c).filter((w) => !w.text.includes('DPI')).map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`),
+      ...[...cardWarnings(c).filter((w) => !w.text.includes('DPI')), ...cardNotes(c)].map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`),
     ].join('');
     return `<div class="lib-card ${S.libSel.has(c.id) ? 'sel' : ''}" data-id="${c.id}">
       <span class="check"></span>${thumbHTML(c)}
@@ -864,7 +872,7 @@ async function uploadFiles(files, opts, progEl) {
   }
   if (cur.length) chunks.push(cur);
   if (progEl) progEl.hidden = false;
-  let added = 0, existing = 0, placed = 0;
+  let added = 0, existing = 0, updated = 0, placed = 0;
   const errors = [];
   for (let i = 0; i < chunks.length; i++) {
     const fd = new FormData();
@@ -872,14 +880,14 @@ async function uploadFiles(files, opts, progEl) {
     Object.entries(opts).forEach(([k, v]) => fd.append(k, v));
     try {
       const r = await api('POST', '/api/cards/upload', fd, true);
-      added += r.added.length; existing += r.existing.length; placed += r.placed; errors.push(...r.errors);
+      added += r.added.length; existing += r.existing.length; updated += (r.updated || []).length; placed += r.placed; errors.push(...r.errors);
     } catch (e) { errors.push(e.message); }
     if (progEl) $('div', progEl).style.width = `${((i + 1) / chunks.length) * 100}%`;
   }
   await loadCards();
   if (S.project) await openProject(S.project.id, true);
   refreshView();
-  toast(`${added} neu, ${existing} bereits vorhanden${placed ? `, ${placed} ins Projekt eingefügt` : ''}`, errors.length ? '' : 'ok', 6000);
+  toast(`${added} neu, ${existing} bereits vorhanden${updated ? ` (davon ${updated} mit neuen Padding-Einstellungen)` : ''}${placed ? `, ${placed} ins Projekt eingefügt` : ''}`, errors.length ? '' : 'ok', 6000);
   if (errors.length) toast(`Fehler: ${errors.slice(0, 3).join(' | ')}${errors.length > 3 ? ' …' : ''}`, 'bad', 10000);
 }
 
@@ -1023,7 +1031,7 @@ async function renderPrinter() {
   updatePrinterPill(pr);
   const a = pr.attributes;
   let alerts = '';
-  if (!pr.configured) alerts += `<div class="alert bad">${esc(pr.label)} ist nicht konfiguriert. In der Datei <code>.env</code> neben der <code>docker-compose.yml</code> z.B. <code>${envVar()}=${isFoil() ? '192.168.2.51' : '192.168.178.50'}</code> setzen und <code>docker compose up -d</code> ausführen.</div>`;
+  if (!pr.configured) alerts += `<div class="alert bad">${esc(pr.label)} ist nicht konfiguriert. In der Datei <code>.env</code> neben der <code>docker-compose.yml</code> z.B. <code>${envVar()}=${isFoil() ? '192.168.2.51' : '192.168.1.130'}</code> setzen und <code>docker compose up -d</code> ausführen.</div>`;
   else if (!pr.cups) alerts += '<div class="alert warn">CUPS ist nicht verfügbar (App läuft außerhalb des Containers?). Drucken ist deaktiviert, PDFs funktionieren.</div>';
   if (pr.error) alerts += `<div class="alert bad">${esc(pr.error)}</div>`;
   if (pr.attributes_error) alerts += `<div class="alert warn">${esc(pr.attributes_error)}</div>`;
