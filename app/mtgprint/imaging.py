@@ -7,9 +7,11 @@ nach außen verlängert), damit auch Außenkanten sauber geschnitten werden kön
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,6 +74,7 @@ class Prepared:
     fx: float            # Bleed links/rechts als Anteil der Bildbreite
     fy: float            # Bleed oben/unten als Anteil der Bildhöhe
     synthetic: bool      # Bleed wurde künstlich erzeugt
+    watermark: tuple | None = None  # geschwärzte Fläche (Bildanteile x0, y0, x1, y1)
 
     @property
     def card_px(self) -> tuple[float, float]:
@@ -251,6 +254,169 @@ def _fill_baked_corners(im: Image.Image) -> Image.Image:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Wasserzeichen im schwarzen Rand (MPC-Fill: "mpcautofill.com", "Playtest Card –
+# Not For Sale", Logos der Ersteller …) erkennen und schwärzen
+# ---------------------------------------------------------------------------
+WATERMARK_MODES = {
+    "auto": "Automatisch erkennen und schwärzen",
+    "off": "Nicht verändern",
+}
+WM_ANALYSIS_W = 500      # Analysebreite in px (Erkennung ist unabhängig von der Auflösung)
+WM_DARK = 60             # Luminanz darunter = schwarzer Rand
+WM_BRIGHT = 90           # Luminanz darüber = Schrift / Logo
+WM_BAND = (0.025, 0.16)  # erlaubte Höhe des unteren Randes (Anteil der Kartenhöhe)
+WM_MIN_X = 0.4           # Wasserzeichen: Blockmitte rechts davon (Anteil der Kartenbreite)
+
+
+def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
+    """Sucht Schrift/Logos im unteren schwarzen Rand rechts der Sammlerinfos.
+
+    ``im`` in Originalausrichtung (hochkant), ``fx``/``fy`` = Bleed-Anteile. Liefert
+    ``{"box": (x0, y0, x1, y1) als Bildanteile, "color": Randfarbe}`` oder None.
+
+    Ablauf: Rahmen-Unterkante von unten her suchen (erste überwiegend helle Zeile),
+    darunter muss ein schwarzes Band liegen, das seitlich in einen schwarzen Rand
+    übergeht. Helle Spalten im Band werden zu Blöcken zusammengefasst; der Block am
+    linken Rand (Set, Nummer, Künstler) bleibt, alles rechts davon gilt als Wasserzeichen.
+    """
+    small = im.convert("RGB")
+    if small.width != WM_ANALYSIS_W:
+        small = small.resize((WM_ANALYSIS_W, max(1, round(WM_ANALYSIS_W * small.height / small.width))),
+                             Image.Resampling.BILINEAR)
+    rgb = np.asarray(small)
+    a = np.asarray(small.convert("L")).astype(np.int16)
+    H, W = a.shape
+    x0, x1 = round(fx * W), W - round(fx * W)
+    y0, y1 = round(fy * H), H - round(fy * H)
+    cw, ch = x1 - x0, y1 - y0
+    if cw < 50 or ch < 50:
+        return None
+    # Rahmen-Unterkante: von unten nach oben die erste Zeile, die überwiegend nicht schwarz ist
+    ix0, ix1 = x0 + round(0.06 * cw), x1 - round(0.06 * cw)
+    nondark = (a[:, ix0:ix1] >= WM_DARK).mean(axis=1)
+    frame = y1 - 1
+    while frame > y1 - 0.2 * ch and nondark[frame] < 0.5:
+        frame -= 1
+    if not (WM_BAND[0] * ch <= y1 - frame <= WM_BAND[1] * ch):
+        return None
+    top = frame + max(2, round(0.006 * ch))  # Kante/Schatten des Rahmens auslassen
+    reg = a[top:y1, x0:x1]
+    if reg.shape[0] < 3 or np.median(reg) > 35:
+        return None  # Band ist nicht schwarz (z.B. Vollbild-Karte, weißer/farbiger Rand)
+    # Schwarzer Rand auch seitlich (unteres Kartenviertel) – schließt dunkle Vollbild-Motive aus
+    sw = max(2, round(0.02 * cw))
+    rows = slice(max(y0, frame - round(0.12 * ch)), y1)
+    sides = np.concatenate([a[rows, x0:x0 + sw].ravel(), a[rows, x1 - sw:x1].ravel()])
+    if (sides < WM_DARK).mean() < 0.9:
+        return None
+    bright = reg > WM_BRIGHT
+    xs = np.flatnonzero(bright.any(axis=0))
+    if not len(xs):
+        return None
+    # helle Spalten zu Blöcken zusammenfassen (Buchstaben- und Wortabstände überbrücken)
+    gap = max(2, round(0.02 * cw))
+    runs, s, p = [], xs[0], xs[0]
+    for x in xs[1:]:
+        if x - p > gap:
+            runs.append((s, p + 1))
+            s = x
+        p = x
+    runs.append((s, p + 1))
+    # Sammlerinfos: zusammenhängender Block ab dem linken Rand (Lücken < 5 % der Breite)
+    left_end = 0
+    if runs[0][0] < 0.2 * cw:
+        left_end = runs[0][1]
+        for r in runs[1:]:
+            if r[0] - left_end >= 0.05 * cw:
+                break
+            left_end = r[1]
+    wm = [r for r in runs if r[0] >= left_end and (r[0] + r[1]) / 2 > WM_MIN_X * cw]
+    if not wm:
+        return None
+    bx0, bx1 = min(r[0] for r in wm), max(r[1] for r in wm)
+    ys = np.flatnonzero(bright[:, bx0:bx1].any(axis=1))
+    px, py = 0.015 * cw, 0.008 * ch
+    box = (max(x0 + bx0 - px, x0 + left_end + 1 if left_end else 0), max(frame + 2, top + ys[0] - py),
+           min(W, x0 + bx1 + px), min(H, top + ys[-1] + 1 + py))
+    dark = rgb[top:y1, x0:x1][reg < WM_DARK]
+    color = tuple(int(v) for v in np.median(dark, axis=0)) if len(dark) else (0, 0, 0)
+    return {"box": (box[0] / W, box[1] / H, box[2] / W, box[3] / H), "color": color}
+
+
+def _rotate_box(box: tuple, rotation: int) -> tuple:
+    """Box (Bildanteile) der Originalausrichtung -> nach ``prepare``-Drehung."""
+    x0, y0, x1, y1 = box
+    if rotation == 90:    # im Uhrzeigersinn
+        return 1 - y1, x0, 1 - y0, x1
+    if rotation == 180:
+        return 1 - x1, 1 - y1, 1 - x0, 1 - y0
+    if rotation == 270:
+        return y0, 1 - x1, y1, 1 - x0
+    return box
+
+
+def _find_in(im: Image.Image, fx: float, fy: float) -> dict | None:
+    if im.mode in ("RGBA", "LA", "P", "PA"):
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (0, 0, 0))  # transparente Ecken = schwarzer Rand
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        im = bg
+    elif im.mode != "RGB":
+        im = im.convert("RGB")
+    if im.width > 2 * WM_ANALYSIS_W:  # erst grob verkleinern (schnell), Feinarbeit in find_watermark
+        im = im.reduce(im.width // (2 * WM_ANALYSIS_W))
+    return find_watermark(im, fx, fy)
+
+
+@functools.lru_cache(maxsize=512)
+def _detect_jpeg(path: str, size: int, mtime: float, fx: float, fy: float) -> dict | None:
+    with Image.open(path) as im:
+        w, h = im.size
+        im.draft("RGB", (WM_ANALYSIS_W, round(WM_ANALYSIS_W * h / w)))  # verkleinert dekodieren
+        return _find_in(ImageOps.exif_transpose(im), fx, fy)
+
+
+def detect_watermark(path: Path, card: dict, card_w_mm: float = config.DEFAULT_CARD_W_MM,
+                     card_h_mm: float = config.DEFAULT_CARD_H_MM,
+                     image: Image.Image | None = None) -> dict | None:
+    """Wasserzeichen der Karte (Box in Originalausrichtung) oder None – gemäß Kartenmodus.
+
+    JPEGs werden immer selbst verkleinert dekodiert (schnell und identisch zur Prüfung beim
+    Durchreichen in die PDF); bei anderen Formaten wird ``image`` (bereits geladen, in
+    Originalausrichtung) verwendet, falls übergeben."""
+    if card.get("watermark", "auto") == "off":
+        return None
+    try:
+        with Image.open(path) as probe:
+            is_jpeg = probe.format == "JPEG"
+            w, h = probe.size
+            if probe.getexif().get(0x0112, 1) in (5, 6, 7, 8):  # EXIF-Drehung um 90°
+                w, h = h, w
+        rotation = int(card.get("rotation", 0)) % 360
+        rw, rh = (h, w) if rotation in (90, 270) else (w, h)
+        fx, fy = bleed_fractions(card.get("bleed_mode", "mpc"), rw, rh, card.get("bleed_mm"), card_w_mm, card_h_mm)
+        if rotation in (90, 270):
+            fx, fy = fy, fx
+        if is_jpeg:
+            st = path.stat()
+            return _detect_jpeg(str(path), st.st_size, st.st_mtime, round(fx, 6), round(fy, 6))
+        if image is not None:
+            return _find_in(image, fx, fy)
+        return _find_in(open_image(path), fx, fy)
+    except Exception:  # pragma: no cover - defekte Bilder werden an anderer Stelle gemeldet
+        return None
+
+
+def _blackout(im: Image.Image, wm: dict, rotation: int) -> Image.Image:
+    w, h = im.size
+    x0, y0, x1, y1 = _rotate_box(wm["box"], rotation)
+    out = im.copy()
+    ImageDraw.Draw(out).rectangle((math.floor(x0 * w), math.floor(y0 * h), math.ceil(x1 * w) - 1,
+                                   math.ceil(y1 * h) - 1), fill=tuple(wm["color"]))
+    return out
+
+
 def _pad(im: Image.Image, px_x: int, px_y: int, mode: str) -> Image.Image:
     if px_x <= 0 and px_y <= 0:
         return im
@@ -266,6 +432,7 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
             card_h_mm: float = config.DEFAULT_CARD_H_MM) -> Prepared:
     """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed."""
     im = open_image(path)
+    wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
     rotation = int(card.get("rotation", 0)) % 360
     if rotation == 90:
         im = im.transpose(Image.Transpose.ROTATE_270)
@@ -293,6 +460,11 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     im = _to_srgb(im)
     im = _flatten(im, bool(card.get("fill_corners", True)))
 
+    wm_box = None
+    if wm:
+        im = _blackout(im, wm, rotation)
+        wm_box = _rotate_box(wm["box"], rotation)
+
     synthetic = False
     if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
         # Bild ohne Padding: Kartenkante = Bildkante -> eingebackene runde Ecken füllen
@@ -306,7 +478,11 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         fx = pad_x / im.size[0]
         fy = pad_y / im.size[1]
         synthetic = True
-    return Prepared(im, fx, fy, synthetic)
+        if wm_box:  # Box auf das vergrößerte Bild umrechnen
+            nw, nh = im.size
+            wm_box = ((wm_box[0] * w + pad_x) / nw, (wm_box[1] * h + pad_y) / nh,
+                      (wm_box[2] * w + pad_x) / nw, (wm_box[3] * h + pad_y) / nh)
+    return Prepared(im, fx, fy, synthetic, wm_box)
 
 
 def effective_dpi(w: int, h: int, card: dict) -> float:
@@ -323,7 +499,8 @@ def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360) -> di
     p = prepare(path, card, max_dpi=dpi)
     out.parent.mkdir(parents=True, exist_ok=True)
     p.image.save(out, "JPEG", quality=85, optimize=True)
-    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic}
+    box = [round(v, 4) for v in p.watermark] if p.watermark else None
+    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": box}
 
 
 def encode_for_pdf(p: Prepared, quality: str) -> io.BytesIO:
@@ -374,6 +551,8 @@ def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float
         dpi = w * (1 - 2 * fx) / (card_w_mm / config.MM_PER_INCH)
         if dpi > max_dpi * 1.02:
             return None
+    if detect_watermark(path, card, card_w_mm, card_h_mm):
+        return None  # Wasserzeichen muss geschwärzt werden
     return path, fx, fy
 
 
@@ -389,7 +568,8 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     st = path.stat()
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
-                          card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"), 5])
+                          card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"),
+                          card.get("watermark", "auto"), 6])
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"

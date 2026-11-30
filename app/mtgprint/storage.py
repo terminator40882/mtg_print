@@ -29,6 +29,7 @@ BUILTIN_SETTINGS = {
         "fill_corners": True,
         "auto_rotate": True,
         "bleed_fill": "edge",
+        "watermark": "auto",    # Wasserzeichen im schwarzen Rand: "auto" (schwärzen) | "off"
     },
     "print": {
         # CUPS/PPD-Optionen je Drucker, z.B. {"inkjet": {"MediaType": "PhotographicGlossy"}}

@@ -120,6 +120,24 @@ Die Einstellung lässt sich pro Bild nachträglich ändern (Doppelklick auf eine
 Die Bibliothek warnt, wenn das Seitenverhältnis nicht zur gewählten Einstellung passt
 oder die Auflösung unter 300 DPI liegt.
 
+## Wasserzeichen im schwarzen Rand
+
+Viele MPC-Fill-Bilder mit schwarzem Rand tragen unten rechts im Rand ein Wasserzeichen
+(„mpcautofill.com“, „Playtest Card — Not For Sale“, „Not For Sale!“) oder ein Logo des
+Erstellers (z.B. JohnPrime, Mitte unten). Die App erkennt das automatisch und **schwärzt**
+diese Fläche mit der Randfarbe – für Vorschau, PDF und Druck.
+
+Erkennung: Unter dem Kartenrahmen muss ein schwarzes Band liegen, das seitlich in einen
+schwarzen Rand übergeht (Karten mit weißem/farbigem Rand und Vollbild-Motive bis zum Rand
+bleiben unberührt). Die Sammlerinfos links (Set, Nummer, Sprache, Künstler) bleiben stehen;
+alle hellen Schrift-/Logo-Blöcke rechts davon werden geschwärzt.
+
+- Pro Karte umschaltbar (Doppelklick → *Wasserzeichen*: „Automatisch erkennen und schwärzen“ /
+  „Nicht verändern“); dort ist die geschwärzte Fläche rot markiert.
+- In der Bibliothek zeigt „Wasserzeichen geschwärzt“, wo etwas erkannt wurde; für mehrere
+  Karten auf einmal gibt es in der Leiste *Wasserzeichen … Setzen*.
+- Standard für neue Uploads: Upload-Dialog bzw. *Einstellungen → Upload*.
+
 ## Bedienung – die wichtigsten Abläufe
 
 **Deck drucken (MPC-Fill):** Bilder (Dateien, Ordner oder ZIP) einfach ins Browserfenster

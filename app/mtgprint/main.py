@@ -26,8 +26,8 @@ log = logging.getLogger("mtgprint")
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_ZIP_BYTES = 4 * 1024 ** 3
-DETECT_V = 5  # erhöhen, wenn sich die Bleed-Erkennung ändert -> Karten werden neu analysiert
-UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners")
+DETECT_V = 6  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
+UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners", "watermark")
 _upload_lock = threading.Lock()
 
 
@@ -90,6 +90,7 @@ def info():
         "mode_labels": config.MODE_LABELS,
         "spacing_modes": SPACING_MODES,
         "bleed_modes": imaging.BLEED_MODES,
+        "watermark_modes": imaging.WATERMARK_MODES,
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
         "presets": {k: v for k, v in PRESETS.items()},
@@ -156,7 +157,8 @@ def _refresh_card(card: dict) -> dict:
     _set_detection(card, rw, rh)
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
     thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg")
-    card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"])
+    card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
+                watermark_box=thumb["watermark_box"])
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
 
@@ -177,6 +179,7 @@ def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
         "bleed_mm": opts["bleed_mm"],
         "fill_corners": opts["fill_corners"],
         "bleed_fill": opts.get("bleed_fill", "edge"),
+        "watermark": opts.get("watermark") or _upload_default("watermark", "auto"),
         "rotation": 90 if (opts["auto_rotate"] and w > h) else 0,
         "created": time.time(),
     }
@@ -184,6 +187,10 @@ def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
     if m:
         card["drive_id"] = m.group(1)
     return _refresh_card(card)
+
+
+def _upload_default(key: str, fallback):
+    return storage.get_settings()["upload_defaults"].get(key, fallback)
 
 
 def _apply_upload_opts(card: dict, opts: dict) -> bool:
@@ -246,13 +253,16 @@ def upload_cards(
     bleed_mm: float = Form(3.0),
     fill_corners: bool = Form(True),
     auto_rotate: bool = Form(True),
+    watermark: str = Form("auto"),
     project_id: str = Form(""),
     quantity: int = Form(0),
 ):
     if bleed_mode not in imaging.BLEED_MODES:
         raise ValueError("Unbekannter Bleed-Modus")
+    if watermark not in imaging.WATERMARK_MODES:
+        raise ValueError("Unbekannter Wasserzeichen-Modus")
     opts = {"bleed_mode": bleed_mode, "bleed_mm": bleed_mm, "fill_corners": fill_corners,
-            "auto_rotate": auto_rotate}
+            "auto_rotate": auto_rotate, "watermark": watermark}
     cards = storage.get_cards()
     added, existing, updated, errors, order = [], [], [], [], []
 
@@ -339,7 +349,7 @@ def bulk_cards(payload: dict = Body(...)):
 
 def _update_cards(ids: list[str], patch: dict) -> list[dict]:
     cards = storage.get_cards()
-    allowed = {"name", "bleed_mode", "bleed_mm", "fill_corners", "rotation", "bleed_fill"}
+    allowed = {"name", "bleed_mode", "bleed_mm", "fill_corners", "rotation", "bleed_fill", "watermark"}
     out, to_refresh = [], []
     for cid in ids:
         card = cards[cid]
@@ -349,6 +359,8 @@ def _update_cards(ids: list[str], patch: dict) -> list[dict]:
                 continue
             if k == "bleed_mode" and v not in imaging.BLEED_MODES:
                 raise ValueError("Unbekannter Bleed-Modus")
+            if k == "watermark" and v not in imaging.WATERMARK_MODES:
+                raise ValueError("Unbekannter Wasserzeichen-Modus")
             if k == "rotation":
                 v = int(v) % 360
                 if v not in (0, 90, 180, 270):
@@ -562,7 +574,8 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
     mapping = mpcfill.match_cards(entries, cards)
     downloaded, missing = [], []
     if download_missing:
-        opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True}
+        opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True,
+                "watermark": _upload_default("watermark", "auto")}
         for e in entries:
             if mapping.get(e["id"]):
                 continue
