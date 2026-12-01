@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -661,8 +661,7 @@ def printer_status(project_id: str = "", paper: str = "", borderless: bool = Fal
         "page_sizes": printer.ppd_page_sizes(pid) if opts else [],
         "saved": saved,
         "color": _color_adj(s, pid),
-        "color_channels": color.CHANNELS,
-        "color_range": [color.MIN_PCT, color.MAX_PCT],
+        "color_params": _color_meta(pid),
         "raster_dpi": printer.raster_dpi(
             printer.effective_options(saved, pid=pid).get("cupsPrintQuality"), pid=pid) if opts else None,
     }
@@ -682,62 +681,92 @@ def printer_options(payload: dict = Body(...)):
     return {"printer": pid, "effective": printer.effective_options(s["print"]["options_by_printer"][pid], pid=pid)}
 
 
+def _color_meta(pid: str) -> dict:
+    """Regler-Definitionen (Bezeichnung, Bereich, Gruppe) – beim Laserdrucker nur Schwarz."""
+    keys = color.MONO_PARAMS if printer.monochrome(pid) else tuple(color.PARAMS)
+    return {k: color.PARAMS[k] for k in keys}
+
+
 @app.get("/api/printer/color")
 def printer_color_get(printer_id: str = Query("", alias="printer")):
     s = storage.get_settings()
     pid = _pid(printer_id, s)
     adj = _color_adj(s, pid)
     return {"printer": pid, "color": adj, "description": color.describe(adj),
-            "channels": color.CHANNELS, "range": [color.MIN_PCT, color.MAX_PCT]}
+            "params": _color_meta(pid), "monochrome": printer.monochrome(pid)}
 
 
 @app.post("/api/printer/color")
 def printer_color_set(payload: dict = Body(...)):
-    """Farbanpassung des Druckers speichern: {"printer": "inkjet", "color": {"cyan": 10, "black": 20}}.
+    """Farbanpassung des Druckers speichern, z.B.
+    {"printer": "inkjet", "color": {"cyan": 10, "black": 20, "contrast_black": 15}}.
 
-    Fehlende Bestandteile werden auf 0 gesetzt; mit "merge": true bleiben sie unverändert."""
+    Fehlende Werte werden auf 0 gesetzt; mit "merge": true bleiben sie unverändert."""
     s = storage.get_settings()
     pid = _pid(payload.get("printer"), s)
     new = payload.get("color") or {}
     if not isinstance(new, dict):
         raise ValueError("color muss ein Objekt sein, z.B. {\"cyan\": 10}")
-    unknown = sorted(set(new) - set(color.CHANNELS))
+    unknown = sorted(set(new) - set(color.PARAMS))
     if unknown:
-        raise ValueError(f"Unbekannte Farbbestandteile: {', '.join(unknown)} (erlaubt: {', '.join(color.CHANNELS)})")
+        raise ValueError(f"Unbekannte Farbwerte: {', '.join(unknown)} (erlaubt: {', '.join(color.PARAMS)})")
     base = _color_adj(s, pid) if payload.get("merge") else {}
     s["print"]["color_by_printer"][pid] = color.normalize({**base, **new})
     storage.save_settings(s)
     return printer_color_get(pid)
 
 
-@app.get("/api/printer/color/preview")
-def printer_color_preview(printer_id: str = Query("", alias="printer"), card: str = "",
-                          cyan: float | None = None, magenta: float | None = None,
-                          yellow: float | None = None, black: float | None = None):
-    """Vorschau (JPEG): Kartenbild bzw. Farbtafel mit der Farbanpassung.
+def _preview_source(card_id: str, width: int) -> Image.Image:
+    """Unverändertes Vorschaubild: Karte so aufbereitet wie für den Druck (Drehung, Bleed,
+    Wasserzeichen, sRGB) bzw. die Farbtafel."""
+    width = max(120, min(int(width), 1600))
+    if not card_id:
+        return color.test_chart(width, round(width * 0.7))
+    cards = storage.get_cards()
+    if card_id not in cards:
+        raise HTTPException(404, "Karte nicht gefunden")
+    card = cards[card_id]
+    path = config.CARDS_DIR / card["file"]
+    if not path.exists():
+        raise HTTPException(404, "Bilddatei fehlt")
+    dpi = width / ((config.DEFAULT_CARD_W_MM + 2 * config.SYNTHETIC_BLEED_MM) / config.MM_PER_INCH)
+    img = imaging.prepare(path, card, max_dpi=dpi).image.convert("RGB")
+    if img.width > width:
+        img = img.resize((width, max(1, round(img.height * width / img.width))), Image.Resampling.LANCZOS)
+    return img
 
-    Ohne Werte in der URL gilt die gespeicherte Anpassung des Druckers. Druckt der
-    Drucker nur Schwarz (Laser), ist die Vorschau in Graustufen."""
+
+def _jpeg(img: Image.Image, cache: str) -> Response:
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=95, subsampling=0)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": cache})
+
+
+@app.get("/api/printer/color/source")
+def printer_color_source(card: str = "", width: int = 600):
+    """Ausgangsbild für die Live-Vorschau im Browser (ohne Anpassung; die rechnet color.js).
+
+    Verlustfrei als PNG, damit die Vorschau keine JPEG-Artefakte zeigt, die der Druck nicht hat."""
+    buf = io.BytesIO()
+    _preview_source(card, width).save(buf, "PNG", compress_level=1)
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/api/printer/color/preview")
+def printer_color_preview(request: Request, printer_id: str = Query("", alias="printer"),
+                          card: str = "", width: int = 480):
+    """Vorschau (JPEG): Kartenbild bzw. Farbtafel mit der Farbanpassung, serverseitig gerechnet.
+
+    Werte als Query-Parameter (cyan, magenta, yellow, black, contrast_color, contrast_black);
+    ohne Werte gilt die gespeicherte Anpassung des Druckers. Druckt der Drucker nur
+    Schwarz (Laser), ist die Vorschau in Graustufen."""
     pid = _pid(printer_id)
-    vals = {"cyan": cyan, "magenta": magenta, "yellow": yellow, "black": black}
-    if all(v is None for v in vals.values()):
-        adj = _color_adj(storage.get_settings(), pid)
-    else:
-        adj = color.normalize({k: v for k, v in vals.items() if v is not None})
-    if card:
-        if card not in storage.get_cards():
-            raise HTTPException(404, "Karte nicht gefunden")
-        card_thumb(card)  # erzeugt das Thumbnail, falls es fehlt
-        with Image.open(config.THUMBS_DIR / f"{card}.jpg") as im:
-            img = im.convert("RGB")
-    else:
-        img = color.test_chart()
-    out = color.apply(img, adj)
+    vals = {k: v for k, v in request.query_params.items() if k in color.PARAMS}
+    adj = color.normalize(vals) if vals else _color_adj(storage.get_settings(), pid)
+    out = color.apply(_preview_source(card, width), adj)
     if printer.monochrome(pid):
         out = out.convert("L")
-    buf = io.BytesIO()
-    out.save(buf, "JPEG", quality=90)
-    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return _jpeg(out, "no-store")
 
 
 @app.get("/api/printer/jobs")
@@ -930,7 +959,7 @@ def index():
     # app.js / style.css mit Inhalts-Hash verlinken: Nach einem Update lädt der Browser
     # garantiert die neuen Dateien statt einer veralteten Version aus dem Cache.
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    for name in ("app.js", "style.css"):
+    for name in ("color.js", "app.js", "style.css"):
         html = html.replace(f'"/static/{name}"', f'"/static/{name}?v={_asset_version(name)}"')
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 

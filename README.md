@@ -95,30 +95,43 @@ Karten in den nicht bedruckbaren Rand reichen.
 
 ## Farbanpassung pro Drucker
 
-Unter *Drucker → Farbanpassung* lassen sich die Farbbestandteile **Cyan, Magenta, Gelb und
-Schwarz** einzeln verstärken oder abschwächen (−50 % … +100 %). Die Werte werden **je Drucker
-dauerhaft** gespeichert (`settings.json` → `print.color_by_printer`, auch im Konfig-Export)
-und beim Drucken auf die Kartenbilder angewendet – treiberlose IPP-Drucker bieten dafür selbst
-keine Optionen. Papierweiß und volles Schwarz bleiben unverändert, verstärkt werden helle und
-mittlere Töne. Eine Live-Vorschau (Farbtafel + erste Karte des Projekts) zeigt die Wirkung.
+Unter *Drucker → Farbanpassung* (linke Spalte, unter Tinte/Toner) gibt es zwei Gruppen von Reglern:
 
-- Beim **Laserdrucker** (nur Schwarz) gibt es nur den Regler *Schwarz* – mehr Schwarz = mehr
-  Toner, z.B. für besseres Folieren. Die Vorschau ist dort in Graustufen.
+- **Stärke** – Cyan, Magenta, Gelb und Schwarz einzeln verstärken oder abschwächen
+  (−50 % … +100 %). Verstärkt werden helle und mittlere Töne.
+- **Kontrast** – *Kontrast Farbe* (C, M, Y gemeinsam) und *Kontrast Schwarz* (K), −100 % … +100 %.
+  Eine S-Kurve um 50 %: positiv = Helles heller, Dunkles dunkler; negativ = flacher.
+
+Papierweiß und volles Schwarz bleiben immer unverändert. Die Werte werden **je Drucker dauerhaft**
+gespeichert (`settings.json` → `print.color_by_printer`, auch im Konfig-Export) und beim Drucken
+auf die Kartenbilder angewendet – treiberlose IPP-Drucker bieten dafür selbst keine Optionen.
+
+**Live-Vorschau:** Das Bild aktualisiert sich schon während des Ziehens. Ausgangsbild ist die Karte
+genau so aufbereitet wie für den Druck (Drehung, Bleed, Wasserzeichen, sRGB), verlustfrei als PNG
+in Bildschirmauflösung. Die Anpassung rechnet der Browser (`static/color.js`) mit derselben Formel
+wie der Druck – pixelgenau gleich (per Test abgesichert). Auswahl: Farbtafel oder jede Karte des
+aktuellen Projekts; *Vorher (halten)* zeigt das Original zum Vergleich, Doppelklick auf einen Regler
+setzt ihn auf 0. Wie Tinte/Toner auf dem Papier wirken, zeigt natürlich nur ein Testdruck.
+
+- Beim **Laserdrucker** (nur Schwarz) gibt es nur *Schwarz* und *Kontrast Schwarz* – mehr Schwarz =
+  mehr Toner, z.B. für besseres Folieren. Die Vorschau ist dort in Graustufen.
 - Im Druckdialog lässt sich die Anpassung für einen einzelnen Druck abschalten; PDF-Downloads
   nutzen sie, solange *PDF-Downloads ebenfalls mit Farbanpassung erzeugen* aktiv ist.
-- Aktive Werte stehen in der Seitenbeschriftung (z.B. „Farbe: C +10 %, K +20 %“).
+- Aktive Werte stehen in der Seitenbeschriftung (z.B. „Farbe: C +10 %, Kontrast K +20 %“).
 
 Per API:
 
 ```bash
 curl -X POST http://localhost:8087/api/printer/color -H 'Content-Type: application/json' \
-     -d '{"printer": "inkjet", "color": {"cyan": 10, "black": 20}}'
+     -d '{"printer": "inkjet", "color": {"cyan": 10, "black": 20, "contrast_black": 15}}'
 ```
 
-Fehlende Bestandteile werden dabei auf 0 gesetzt; mit `"merge": true` bleiben sie, wie sie
-sind. `GET /api/printer/color?printer=laser` liest die Werte,
-`GET /api/printer/color/preview?printer=inkjet&cyan=20[&card=<id>]` liefert ein Vorschaubild.
-Beim PDF/Druck eines Projekts schaltet `"color_adjust": false` die Anpassung ab.
+Werte: `cyan`, `magenta`, `yellow`, `black`, `contrast_color`, `contrast_black`. Fehlende werden
+auf 0 gesetzt; mit `"merge": true` bleiben sie, wie sie sind. `GET /api/printer/color?printer=laser`
+liest die Werte samt Reglerbereichen, `GET /api/printer/color/source?card=<id>&width=600` liefert das
+unveränderte Ausgangsbild, `GET /api/printer/color/preview?printer=inkjet&cyan=20[&card=<id>]` ein
+serverseitig gerechnetes Vorschaubild. Beim PDF/Druck eines Projekts schaltet `"color_adjust": false`
+die Anpassung ab.
 
 ## Konfiguration exportieren / als Standard hinterlegen
 

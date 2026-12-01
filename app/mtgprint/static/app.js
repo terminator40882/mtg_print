@@ -1102,16 +1102,14 @@ async function renderPrinter() {
 }
 
 // ------------------------------------------------------------------ Farbanpassung (pro Drucker)
-const COLOR_SHORT = { cyan: 'C', magenta: 'M', yellow: 'Y', black: 'K' };
-const COLOR_SWATCH = { cyan: '#00a6d6', magenta: '#d6007e', yellow: '#f2d100', black: '#222' };
+// Live-Vorschau: das Ausgangsbild kommt unverändert vom Server (gleiche Aufbereitung wie beim
+// Druck), die Anpassung rechnet static/color.js im Browser – exakt dieselbe Formel wie der Druck.
+const COLOR_SHORT = { cyan: 'C', magenta: 'M', yellow: 'Y', black: 'K', contrast_color: 'Kontrast Farbe', contrast_black: 'Kontrast K' };
+const COLOR_SWATCH = { cyan: '#00a6d6', magenta: '#d6007e', yellow: '#f2d100', black: '#222', contrast_color: 'linear-gradient(135deg,#00a6d6,#d6007e,#f2d100)', contrast_black: 'linear-gradient(135deg,#fff,#222)' };
+const CP = { src: null, key: '', frame: 0, original: false, loading: 0 };
 
 function colorDesc(c) {
-  return Object.entries(c || {}).filter(([, v]) => v).map(([k, v]) => `${COLOR_SHORT[k]} ${v > 0 ? '+' : ''}${v} %`).join(', ');
-}
-
-function colorChannels(pr) {
-  // Laserdrucker (nur Schwarz): Farbbestandteile spielen keine Rolle
-  return Object.keys(pr.color_channels || {}).filter((k) => !pr.monochrome || k === 'black');
+  return Object.entries(c || {}).filter(([, v]) => v).map(([k, v]) => `${COLOR_SHORT[k] || k} ${v > 0 ? '+' : ''}${v} %`).join(', ');
 }
 
 function readColorForm() {
@@ -1120,55 +1118,115 @@ function readColorForm() {
   return c;
 }
 
-function updateColorPreview() {
+function updateColorUi() {
   const box = $('#printer-color');
   if (!box || !$('#color-dirty', box)) return;
   const c = readColorForm();
-  $$('[data-color-val]', box).forEach((el) => { const v = c[el.dataset.colorVal]; el.textContent = `${v > 0 ? '+' : ''}${v} %`; });
-  const q = Object.entries(c).map(([k, v]) => `${k}=${v}`).join('&');
+  $$('[data-color-val]', box).forEach((el) => { const v = c[el.dataset.colorVal] || 0; el.textContent = `${v > 0 ? '+' : ''}${v} %`; });
   const saved = (S.printer && S.printer.color) || {};
-  const dirty = Object.keys(c).some((k) => (saved[k] || 0) !== c[k]);
+  const dirty = Object.keys(c).some((k) => (saved[k] || 0) !== (c[k] || 0));
   const badge = $('#color-dirty', box);
   badge.textContent = dirty ? 'nicht gespeichert' : (colorDesc(saved) ? 'gespeichert' : 'Original');
   badge.className = `badge ${dirty ? 'warn' : 'ok'}`;
-  clearTimeout(updateColorPreview.t);
-  updateColorPreview.t = setTimeout(() => {
-    $$('img[data-preview]', box).forEach((img) => {
-      const card = img.dataset.preview;
-      img.src = `/api/printer/color/preview?printer=${curPrinter()}&${q}${card ? `&card=${encodeURIComponent(card)}` : ''}`;
-    });
-  }, 150);
+  scheduleColorDraw();
+}
+
+function scheduleColorDraw() {
+  if (CP.frame) return;
+  CP.frame = requestAnimationFrame(() => { CP.frame = 0; drawColorPreview(); });
+}
+
+function drawColorPreview() {
+  const cv = $('#color-canvas');
+  if (!cv || !CP.src) return;
+  const { width, height, data } = CP.src;
+  if (cv.width !== width || cv.height !== height) { cv.width = width; cv.height = height; }
+  const ctx = cv.getContext('2d');
+  const out = ctx.createImageData(width, height);
+  const adj = CP.original ? {} : readColorForm();
+  window.ColorAdjust.applyImageData(data, out.data, adj, !!(S.printer && S.printer.monochrome));
+  ctx.putImageData(out, 0, 0);
+  $('#color-cmp-label').textContent = CP.original ? 'Original (ohne Anpassung)' : 'Mit Anpassung';
+}
+
+// Ausgangsbild in Bildschirmauflösung laden (Breite × devicePixelRatio, damit es scharf ist)
+function loadColorSource() {
+  const cv = $('#color-canvas');
+  if (!cv) return;
+  const card = $('#color-src').value;
+  const width = Math.min(1600, Math.max(240, Math.round(cv.parentElement.clientWidth * (window.devicePixelRatio || 1))));
+  const key = `${card}|${width}`;
+  if (key === CP.key && CP.src) { scheduleColorDraw(); return; }
+  CP.key = key;
+  const token = ++CP.loading;
+  $('#color-cmp-label').textContent = 'lädt…';
+  const img = new Image();
+  img.onload = () => {
+    if (token !== CP.loading) return;
+    const off = document.createElement('canvas');
+    off.width = img.naturalWidth; off.height = img.naturalHeight;
+    const octx = off.getContext('2d', { willReadFrequently: true });
+    octx.drawImage(img, 0, 0);
+    CP.src = octx.getImageData(0, 0, off.width, off.height);
+    drawColorPreview();
+  };
+  img.onerror = () => { if (token === CP.loading) $('#color-cmp-label').textContent = 'Vorschau konnte nicht geladen werden'; };
+  img.src = `/api/printer/color/source?width=${width}${card ? `&card=${encodeURIComponent(card)}` : ''}`;
+}
+
+function colorSlider(pr, k) {
+  const p = pr.color_params[k];
+  return `<label for="col-${k}" title="Doppelklick auf den Regler setzt auf 0"><span class="swatch" style="background:${COLOR_SWATCH[k] || '#888'}"></span>${esc(p.label)}</label>
+      <input type="range" id="col-${k}" data-color="${k}" min="${p.min}" max="${p.max}" step="1" value="${pr.color[k] || 0}">
+      <span class="color-val" data-color-val="${k}"></span>`;
 }
 
 function renderColor(pr) {
   const box = $('#printer-color');
-  if (!box || !pr.color_channels) return;
-  const [min, max] = pr.color_range || [-50, 100];
-  const chans = colorChannels(pr);
-  const card = S.project ? (S.project.pages.flat().find((id) => id && S.cardMap && S.cardMap[id]) || '') : '';
+  if (!box || !pr.color_params) return;
+  const keys = Object.keys(pr.color_params);
+  const strength = keys.filter((k) => pr.color_params[k].group === 'strength');
+  const contrast = keys.filter((k) => pr.color_params[k].group === 'contrast');
+  const ids = S.project ? [...new Set(S.project.pages.flat().filter((id) => id && S.cardMap && S.cardMap[id]))] : [];
+  const prev = $('#color-src') ? $('#color-src').value : null;
+  const sel = prev !== null && (prev === '' || ids.includes(prev)) ? prev : (ids[0] || '');
   const pdf = S.settings.print.color_in_pdf !== false;
   box.innerHTML = `<h2>Farbanpassung – ${esc(pr.label)} <span id="color-dirty" class="badge"></span></h2>
-    <div class="hint">Einzelne Farbbestandteile stärker oder schwächer drucken. Gilt dauerhaft für <b>diesen Drucker</b>
-      und wird beim Drucken auf die Kartenbilder angewendet (Papierweiß und volles Schwarz bleiben unverändert).
-      ${pr.monochrome ? 'Der Laserdrucker druckt nur Schwarz: <b>Schwarz</b> verstärken = mehr Toner (z.B. für besseres Folieren).' : ''}</div>
-    <div class="color-sliders">${chans.map((k) => `
-      <label for="col-${k}"><span class="swatch" style="background:${COLOR_SWATCH[k]}"></span>${esc(pr.color_channels[k])}</label>
-      <input type="range" id="col-${k}" data-color="${k}" min="${min}" max="${max}" step="1" value="${pr.color[k] || 0}">
-      <span class="color-val" data-color-val="${k}"></span>`).join('')}
+    <div class="hint">Gilt dauerhaft für <b>diesen Drucker</b> und wird beim Drucken auf die Kartenbilder angewendet.
+      Papierweiß und volles Schwarz bleiben unverändert.
+      ${pr.monochrome ? 'Der Laserdrucker druckt nur Schwarz: mehr <b>Schwarz</b> = mehr Toner (z.B. für besseres Folieren), <b>Kontrast</b> trennt helle und dunkle Flächen stärker.' : ''}</div>
+    <div class="color-group">Stärke</div>
+    <div class="color-sliders">${strength.map((k) => colorSlider(pr, k)).join('')}</div>
+    <div class="color-group">Kontrast <span class="muted">(S-Kurve um 50 %: + = Helles heller, Dunkles dunkler)</span></div>
+    <div class="color-sliders">${contrast.map((k) => colorSlider(pr, k)).join('')}</div>
+    <div class="color-preview-bar">
+      <select id="color-src">
+        <option value="" ${sel === '' ? 'selected' : ''}>Farbtafel (C, M, Y, K, R, G, B, Farbkreis)</option>
+        ${ids.map((id) => `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${esc(S.cardMap[id].name || id)}</option>`).join('')}
+      </select>
+      <button class="btn small" id="color-hold" title="Gedrückt halten: Original anzeigen">Vorher (halten)</button>
     </div>
-    <div class="color-preview">
-      <figure><img data-preview="" alt="Farbtafel"><figcaption>Farbtafel (C, M, Y, K, R, G, B, Farbkreis)</figcaption></figure>
-      ${card ? `<figure><img data-preview="${esc(card)}" alt="Karte"><figcaption>${esc((S.cardMap[card] || {}).name || 'Karte')}</figcaption></figure>` : ''}
-    </div>
+    <div class="color-stage"><canvas id="color-canvas"></canvas><div id="color-cmp-label" class="color-cmp-label"></div></div>
     <label class="chk"><input type="checkbox" id="color-pdf" ${pdf ? 'checked' : ''}> PDF-Downloads ebenfalls mit Farbanpassung erzeugen</label>
-    <div class="note">Die Vorschau am Bildschirm ist nur eine Annäherung – am besten eine Seite testdrucken. Ist eine Anpassung aktiv,
-      steht sie in der Seitenbeschriftung (z.B. „Farbe: C +10 %“).</div>
+    <div class="note">Die Vorschau rechnet exakt wie der Druck (gleiches Ausgangsbild, gleiche Formel)${pr.monochrome ? ', in Graustufen wie der Laserdrucker' : ''}.
+      Wie Tinte/Toner auf dem Papier wirken, zeigt nur ein Testdruck. Aktive Werte stehen in der Seitenbeschriftung.</div>
     <div class="btn-row">
       <button class="btn" data-action="printer-color-reset">Alle auf 0</button>
       <button class="btn primary" data-action="printer-color-save">Speichern</button>
     </div>`;
-  box.oninput = updateColorPreview;
-  updateColorPreview();
+  box.oninput = (e) => { if (e.target.matches('[data-color]')) updateColorUi(); };
+  box.ondblclick = (e) => { if (e.target.matches('[data-color]')) { e.target.value = 0; updateColorUi(); } };
+  $('#color-src', box).onchange = loadColorSource;
+  const hold = $('#color-hold', box);
+  const show = (v) => (e) => { e.preventDefault(); CP.original = v; scheduleColorDraw(); };
+  hold.onpointerdown = show(true);
+  hold.onpointerup = show(false);
+  hold.onpointerleave = show(false);
+  hold.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') show(true)(e); };
+  hold.onkeyup = (e) => { if (e.key === ' ' || e.key === 'Enter') show(false)(e); };
+  CP.key = '';
+  updateColorUi();
+  loadColorSource();
 }
 
 async function renderJobs() {
@@ -1625,14 +1683,14 @@ const ACTIONS = {
     toast('Druckoptionen gespeichert', 'ok');
     renderPrinter();
   },
-  'printer-color-reset': () => { $$('#printer-color [data-color]').forEach((el) => { el.value = 0; }); updateColorPreview(); },
+  'printer-color-reset': () => { $$('#printer-color [data-color]').forEach((el) => { el.value = 0; }); updateColorUi(); },
   'printer-color-save': async () => {
     const r = await guard(() => api('POST', '/api/printer/color', { printer: curPrinter(), color: readColorForm() }));
     if (!r) return;
     S.settings = await api('PATCH', '/api/settings', { print: { color_in_pdf: $('#color-pdf').checked } });
     if (S.printer) S.printer.color = r.color;
     toast(r.description ? `Farbanpassung für ${printerLabel()} gespeichert: ${r.description}` : `Farbanpassung für ${printerLabel()} zurückgesetzt`, 'ok');
-    updateColorPreview();
+    updateColorUi();
   },
   'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {}, printer: curPrinter() }), 'Zurückgesetzt'); renderPrinter(); },
   'printer-diagnostics': showDiagnostics,

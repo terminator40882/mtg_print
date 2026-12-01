@@ -11,29 +11,42 @@ zurückgerechnet. Die Kurve lässt 0 (kein Farbauftrag, Papierweiß) und 100 %
 unverändert und verstärkt bzw. schwächt helle und mittlere Töne – ohne Abrisse in
 gesättigten Bereichen. Ohne Anpassung ist die Umrechnung verlustfrei.
 
-Angewendet wird das per 3D-LUT (Pillow ``Color3DLUT``, C-Code, trilinear) –
-schnell genug auch für 1200-dpi-Bilder.
+Zusätzlich gibt es einen Kontrast für die Farbbestandteile (C, M, Y gemeinsam)
+und einen für Schwarz (K): eine S-Kurve um 50 %, ebenfalls mit festen Endpunkten.
+Reihenfolge je Bestandteil: erst Stärke, dann Kontrast.
+
+Die Live-Vorschau im Browser (``static/color.js``) rechnet exakt dieselbe Formel.
 """
 from __future__ import annotations
 
-import functools
-
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 # Bestandteil -> Bezeichnung (Reihenfolge = Anzeige)
 CHANNELS = {"cyan": "Cyan", "magenta": "Magenta", "yellow": "Gelb", "black": "Schwarz"}
+# Kontrast der Farbbestandteile (C, M, Y gemeinsam) bzw. von Schwarz (K)
+CONTRASTS = {"contrast_color": "Kontrast Farbe", "contrast_black": "Kontrast Schwarz"}
 # Stärke in Prozent: 0 = unverändert, +100 = deutlich kräftiger, −50 = deutlich schwächer
 MIN_PCT, MAX_PCT = -50, 100
-NEUTRAL = {k: 0 for k in CHANNELS}
-LUT_SIZE = 33
+# Kontrast in Prozent: +100 = volle S-Kurve, −100 = maximal flach
+MIN_CONTRAST, MAX_CONTRAST = -100, 100
+PARAMS = {
+    **{k: {"label": v, "min": MIN_PCT, "max": MAX_PCT, "group": "strength"} for k, v in CHANNELS.items()},
+    **{k: {"label": v, "min": MIN_CONTRAST, "max": MAX_CONTRAST, "group": "contrast"} for k, v in CONTRASTS.items()},
+}
+# Laserdrucker (nur Schwarz): nur diese Werte wirken
+MONO_PARAMS = ("black", "contrast_black")
+NEUTRAL = {k: 0 for k in PARAMS}
+SHORT = {"cyan": "C", "magenta": "M", "yellow": "Y", "black": "K",
+         "contrast_color": "Kontrast Farbe", "contrast_black": "Kontrast K"}
+CHUNK_ROWS = 256  # Bilder streifenweise rechnen (Speicher bei 1200 dpi)
 
 
 def normalize(adj: dict | None) -> dict:
-    """Nur bekannte Bestandteile, Werte als ganze Prozent im gültigen Bereich."""
+    """Nur bekannte Werte, als ganze Prozent im jeweils gültigen Bereich."""
     out = dict(NEUTRAL)
     for k, v in (adj or {}).items():
-        if k not in CHANNELS:
+        if k not in PARAMS:
             continue
         try:
             val = float(v)
@@ -41,7 +54,7 @@ def normalize(adj: dict | None) -> dict:
             continue
         if val != val:  # NaN
             continue
-        out[k] = int(round(min(MAX_PCT, max(MIN_PCT, val))))
+        out[k] = int(round(min(PARAMS[k]["max"], max(PARAMS[k]["min"], val))))
     return out
 
 
@@ -50,59 +63,67 @@ def is_neutral(adj: dict | None) -> bool:
 
 
 def describe(adj: dict | None) -> str:
-    """Kurztext für Seitenbeschriftung / Meldungen, z.B. 'C +10 %, K +20 %'."""
+    """Kurztext für Seitenbeschriftung / Meldungen, z.B. 'C +10 %, K +20 %, Kontrast K +15 %'."""
     n = normalize(adj)
-    short = {"cyan": "C", "magenta": "M", "yellow": "Y", "black": "K"}
-    return ", ".join(f"{short[k]} {v:+d} %" for k, v in n.items() if v)
+    return ", ".join(f"{SHORT[k]} {v:+d} %" for k, v in n.items() if v)
 
 
 def key(adj: dict | None) -> tuple:
     """Hashbarer Schlüssel (für Caches)."""
     n = normalize(adj)
-    return tuple(n[k] for k in CHANNELS)
+    return tuple(n[k] for k in PARAMS)
 
 
-def _curve(v: np.ndarray, pct: int) -> np.ndarray:
+def _strength(v: np.ndarray, pct: int) -> np.ndarray:
+    """Stärke: v·(1+s)/(1+s·v) – 0 und 1 fix, helle/mittlere Töne kräftiger bzw. schwächer."""
     if not pct:
         return v
     s = pct / 100.0
     return v * (1.0 + s) / (1.0 + s * v)
 
 
+def _contrast(v: np.ndarray, pct: int) -> np.ndarray:
+    """Kontrast: Mischung mit der S-Kurve 3v²−2v³ um 50 % – 0 und 1 fix, immer monoton.
+
+    +100 % = volle S-Kurve (Mitte 1,5× steiler), −100 % = Gegenkurve (Mitte halb so steil)."""
+    if not pct:
+        return v
+    c = pct / 100.0
+    return v + c * (v * v * (3.0 - 2.0 * v) - v)
+
+
 def apply_array(rgb: np.ndarray, adj: dict | None) -> np.ndarray:
-    """Anpassung auf ein float-Array (..., 3) mit Werten 0..1 anwenden."""
+    """Anpassung auf ein float-Array (..., 3) mit Werten 0..1 anwenden.
+
+    Gleiche Formel wie die Live-Vorschau im Browser (static/color.js)."""
     n = normalize(adj)
     rgb = np.clip(np.asarray(rgb, dtype=np.float64), 0.0, 1.0)
     mx = rgb.max(axis=-1, keepdims=True)
     k = 1.0 - mx
     with np.errstate(divide="ignore", invalid="ignore"):
         cmy = np.where(mx > 0, (mx - rgb) / np.where(mx > 0, mx, 1.0), 0.0)
-    c = _curve(cmy[..., 0:1], n["cyan"])
-    m = _curve(cmy[..., 1:2], n["magenta"])
-    y = _curve(cmy[..., 2:3], n["yellow"])
-    k = _curve(k, n["black"])
-    out = (1.0 - np.concatenate([c, m, y], axis=-1)) * (1.0 - k)
+    parts = []
+    for i, ch in enumerate(("cyan", "magenta", "yellow")):
+        parts.append(_contrast(_strength(cmy[..., i:i + 1], n[ch]), n["contrast_color"]))
+    k = _contrast(_strength(k, n["black"]), n["contrast_black"])
+    out = (1.0 - np.concatenate(parts, axis=-1)) * (1.0 - k)
     return np.clip(out, 0.0, 1.0)
 
 
-@functools.lru_cache(maxsize=16)
-def _lut(adj_key: tuple) -> ImageFilter.Color3DLUT:
-    adj = dict(zip(CHANNELS, adj_key))
-    g = np.linspace(0.0, 1.0, LUT_SIZE)
-    # Color3DLUT erwartet die Tabelle mit R als schnellster Achse
-    b, gg, r = np.meshgrid(g, g, g, indexing="ij")
-    grid = np.stack([r, gg, b], axis=-1).reshape(-1, 3)
-    table = apply_array(grid, adj).astype(np.float32).ravel()
-    return ImageFilter.Color3DLUT(LUT_SIZE, table, channels=3)
-
-
 def apply(im: Image.Image, adj: dict | None) -> Image.Image:
-    """Bild mit der Farbanpassung zurückgeben (unverändert, wenn neutral)."""
+    """Bild mit der Farbanpassung zurückgeben (unverändert, wenn neutral).
+
+    Exakt pro Pixel gerechnet (keine LUT-Näherung), damit Druck und Vorschau übereinstimmen."""
     if is_neutral(adj):
         return im
     if im.mode != "RGB":
         im = im.convert("RGB")
-    return im.filter(_lut(key(adj)))
+    a = np.asarray(im)
+    out = np.empty_like(a)
+    for y in range(0, a.shape[0], CHUNK_ROWS):
+        part = apply_array(a[y:y + CHUNK_ROWS] / 255.0, adj)
+        out[y:y + CHUNK_ROWS] = np.rint(part * 255.0)
+    return Image.fromarray(out, "RGB")
 
 
 def test_chart(width: int = 480, height: int = 336) -> Image.Image:
