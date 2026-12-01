@@ -134,3 +134,66 @@ def test_api_watermark_setting(tmp_path):
                    files=[("files", ("wm2.png", buf2.getvalue(), "image/png"))])
         card = next(x for x in c.get("/api/cards").json() if x["id"] == r.json()["added"][0])
         assert card["watermark"] == "off" and not card["watermark_box"]
+
+
+# --- nur das Wasserzeichen, keine anderen Kartenelemente ------------------------------
+PT_BOX = (640, 985, 755, 1030)        # Stärke/Widerstand-Box: ragt vom Rahmen in den Rand
+
+
+def _lum(im, box):
+    return np.asarray(im.convert("L"))[box[1]:box[3] + 1, box[0]:box[2] + 1]
+
+
+def test_power_toughness_box_is_untouched(tmp_path):
+    """Kreaturen: die P/T-Box überlappt Rahmen und Rand – nur das Wasserzeichen daneben geht."""
+    im = _card()
+    d = ImageDraw.Draw(im)
+    d.rectangle(PT_BOX, fill=(225, 225, 215), outline=(120, 120, 120), width=3)
+    d.text((680, 998), "2/2", fill=(0, 0, 0))
+    p = _save(im, tmp_path / "c.png")
+    off = imaging.prepare(p, {"bleed_mode": "mpc", "watermark": "off"}).image
+    out = imaging.prepare(p, {"bleed_mode": "mpc"})
+    assert out.watermark is not None
+    a, b = np.asarray(off).astype(int), np.asarray(out.image).astype(int)
+    changed = np.abs(a - b).sum(axis=2) > 0
+    ys, xs = np.nonzero(changed)
+    # alle Änderungen liegen beim Wasserzeichen (inkl. Saum), keine in der P/T-Box
+    assert not changed[PT_BOX[1]:PT_BOX[3] + 1, PT_BOX[0]:PT_BOX[2] + 1].any()
+    assert ys.min() >= WATERMARK[1] - 8 and ys.max() <= WATERMARK[3] + 8
+    assert _lum(out.image, (560, 1025, 635, 1037)).max() < 10  # Wasserzeichen links der Box weg
+
+
+def test_colored_icons_and_loyalty_shield_in_border_stay(tmp_path):
+    """Farbige P/T-Icons oder ein großes Loyalitäts-Schild frei im Rand sind kein Wasserzeichen."""
+    im = _card(watermark=False)
+    d = ImageDraw.Draw(im)
+    d.text((600, 1030), "2", fill=(255, 255, 255))
+    d.rectangle((580, 1028, 596, 1046), fill=(60, 140, 230))    # blaues Schwert-Icon
+    d.rectangle((640, 1028, 656, 1046), fill=(70, 200, 90))     # grünes Schild-Icon
+    d.polygon([(700, 1020), (750, 1020), (745, 1070), (725, 1080), (705, 1070)], outline=(240, 240, 240), width=3)
+    p = _save(im, tmp_path / "c.png")
+    out = imaging.prepare(p, {"bleed_mode": "mpc"})
+    off = imaging.prepare(p, {"bleed_mode": "mpc", "watermark": "off"}).image
+    assert out.watermark is None
+    assert np.array_equal(np.asarray(out.image), np.asarray(off))
+
+
+@pytest.mark.parametrize("bg", ["navy", "texture"])
+def test_only_on_black_background(tmp_path, bg):
+    """Wasserzeichen auf dunkelblauem Rand oder dunklem Bild (nicht schwarz) bleibt unverändert."""
+    rng = np.random.default_rng(1)
+    im = _card(border=(10, 18, 60) if bg == "navy" else (0, 0, 0))
+    if bg == "texture":  # dunkles Motiv reicht in den unteren Rand
+        a = np.asarray(im).copy()
+        # grobe Struktur (≈20 px), wie dunkle Kunst – feines Rauschen wäre nach dem Verkleinern einfarbig
+        coarse = rng.integers(0, 32, size=((H - FRAME_BOTTOM) // 20 + 1, W // 20 + 1)).astype(np.uint8)
+        blobs = np.asarray(Image.fromarray(coarse).resize((W, H - FRAME_BOTTOM - 1), Image.Resampling.NEAREST))
+        noise = blobs[..., None] * np.array([1.0, 0.3, 0.4])
+        band = a[FRAME_BOTTOM + 1:].astype(int)
+        dark = band.max(axis=2, keepdims=True) < 40
+        a[FRAME_BOTTOM + 1:] = np.where(dark, noise.astype(int), band).astype(np.uint8)
+        im = Image.fromarray(a)
+    p = _save(im, tmp_path / "c.png")
+    out = imaging.prepare(p, {"bleed_mode": "mpc"})
+    assert out.watermark is None
+    assert _region(out.image, WATERMARK).max() > 200

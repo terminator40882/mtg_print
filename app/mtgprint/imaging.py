@@ -267,17 +267,59 @@ WM_DARK = 60             # Luminanz darunter = schwarzer Rand
 WM_BRIGHT = 90           # Luminanz darüber = Schrift / Logo
 WM_BAND = (0.025, 0.16)  # erlaubte Höhe des unteren Randes (Anteil der Kartenhöhe)
 WM_MIN_X = 0.4           # Wasserzeichen: Blockmitte rechts davon (Anteil der Kartenbreite)
+WM_LINK = 40             # Luminanz ab der Pixel mit dem Rahmen verbunden gelten (P/T-Box, Schatten …)
+WM_HALO = 3              # übermalter Saum um die Schrift (Analyse-px ≈ 0,4 mm)
+WM_KEEP_MARGIN = 2       # Sicherheitsabstand (Analyse-px ≈ 0,13 mm) um geschützte Rahmenteile
+WM_BLACK = 30           # Randfarbe muss schwarz sein: jeder RGB-Kanal höchstens so hell
+WM_MAX_CHROMA = 12       # Wasserzeichen sind grau/weiß (Median max-min der RGB-Kanäle)
+WM_MAX_BG_DEV = 0.02     # max. Anteil Hintergrund-Pixel, die nicht Randfarbe sind
+WM_BG_TOL = 8            # … wobei "Randfarbe" = höchstens so weit (je Kanal) von ihr entfernt
+WM_TEXT_H = 0.021        # Schrift: höchstens eine Zeile (Anteil der Kartenhöhe) …
+WM_MIN_W = 0.015         # … und nicht nur ein Punkt (Anteil der Kartenbreite)
+WM_LOGO_H, WM_LOGO_W = 0.05, 0.08  # Logo genau mittig (z.B. JohnPrime): max. Größe
+
+
+def _grow(seed: np.ndarray, mask: np.ndarray, max_iter: int = 2000) -> np.ndarray:
+    """Alle Pixel von ``mask``, die (8-Nachbarschaft) mit ``seed`` zusammenhängen."""
+    cur = seed & mask
+    for _ in range(max_iter):
+        d = cur.copy()
+        d[1:] |= cur[:-1]
+        d[:-1] |= cur[1:]
+        e = d.copy()
+        e[:, 1:] |= d[:, :-1]
+        e[:, :-1] |= d[:, 1:]
+        e &= mask
+        if np.array_equal(e, cur):
+            break
+        cur = e
+    return cur
+
+
+def _dilate(m: np.ndarray, n: int) -> np.ndarray:
+    for _ in range(n):
+        d = m.copy()
+        d[1:] |= m[:-1]
+        d[:-1] |= m[1:]
+        m = d.copy()
+        m[:, 1:] |= d[:, :-1]
+        m[:, :-1] |= d[:, 1:]
+    return m
 
 
 def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     """Sucht Schrift/Logos im unteren schwarzen Rand rechts der Sammlerinfos.
 
     ``im`` in Originalausrichtung (hochkant), ``fx``/``fy`` = Bleed-Anteile. Liefert
-    ``{"box": (x0, y0, x1, y1) als Bildanteile, "color": Randfarbe}`` oder None.
+    ``{"box": (x0, y0, x1, y1) als Bildanteile, "color": Randfarbe, "paint": Maske}``
+    oder None. ``paint`` markiert innerhalb der Box die Pixel, die übermalt werden
+    (nur die Schrift/das Logo samt schmalem Saum – Rahmenteile sind ausgenommen).
 
     Ablauf: Rahmen-Unterkante von unten her suchen (erste überwiegend helle Zeile),
     darunter muss ein schwarzes Band liegen, das seitlich in einen schwarzen Rand
-    übergeht. Helle Spalten im Band werden zu Blöcken zusammengefasst; der Block am
+    übergeht. Alles, was mit dem Rahmen zusammenhängt und in den Rand ragt (Stärke/
+    Widerstandskraft-Box, Loyalitäts-Schild, Holo-Stempel, Schatten), ist geschützt.
+    Die übrigen hellen Pixel im Band werden zu Blöcken zusammengefasst; der Block am
     linken Rand (Set, Nummer, Künstler) bleibt, alles rechts davon gilt als Wasserzeichen.
     """
     small = im.convert("RGB")
@@ -310,7 +352,14 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     sides = np.concatenate([a[rows, x0:x0 + sw].ravel(), a[rows, x1 - sw:x1].ravel()])
     if (sides < WM_DARK).mean() < 0.9:
         return None
-    bright = reg > WM_BRIGHT
+    # Geschützt: alles, was vom Rahmen aus zusammenhängend in den Rand hineinreicht
+    r0 = max(0, frame - round(0.05 * ch))
+    link = a[r0:H] >= WM_LINK
+    seed = np.zeros_like(link)
+    seed[:frame - r0 + 1] = link[:frame - r0 + 1]
+    keep = np.zeros((H, W), bool)
+    keep[r0:H] = _dilate(_grow(seed, link), WM_KEEP_MARGIN)
+    bright = (reg > WM_BRIGHT) & ~keep[top:y1, x0:x1]
     xs = np.flatnonzero(bright.any(axis=0))
     if not len(xs):
         return None
@@ -331,17 +380,66 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
             if r[0] - left_end >= 0.05 * cw:
                 break
             left_end = r[1]
-    wm = [r for r in runs if r[0] >= left_end and (r[0] + r[1]) / 2 > WM_MIN_X * cw]
+    dark = rgb[top:y1, x0:x1][reg < WM_DARK]
+    if not len(dark):
+        return None
+    color = tuple(int(v) for v in np.median(dark, axis=0))
+    if max(color) > WM_BLACK:
+        return None  # nur auf schwarzem Hintergrund (nicht dunkelblau, dunkelgrau, Bild …)
+    bg = float(np.median(reg[reg < WM_DARK]))
+
+    def is_watermark(r: tuple) -> bool:
+        """Nur, was wie ein Wasserzeichen aussieht: graue/weiße Schrift in EINER Zeile oder
+        ein kleines Logo genau in der Mitte, auf einfarbigem Rand. Farbige Symbole
+        (Stärke/Widerstand-Icons, Loyalität), höhere Elemente (Set-Symbol, Schilde) und
+        alles auf Bild-Hintergrund bleibt."""
+        if r[0] < left_end or (r[0] + r[1]) / 2 <= WM_MIN_X * cw:
+            return False
+        blk = bright[:, r[0]:r[1]]
+        yy = np.flatnonzero(blk.any(axis=1))
+        h, w = (yy[-1] + 1 - yy[0]) / ch, (r[1] - r[0]) / cw
+        if r[1] > cw - sw:                       # berührt den Kartenrand
+            return False
+        px_ = rgb[top:y1, x0 + r[0]:x0 + r[1]][blk].astype(np.int16)
+        if np.median(px_.max(axis=1) - px_.min(axis=1)) > WM_MAX_CHROMA:
+            return False
+        sub = reg[max(0, yy[0] - 3):yy[-1] + 4, max(0, r[0] - 4):r[1] + 4]
+        other = ~_dilate(sub > WM_DARK, 2)
+        if other.any() and (np.abs(sub[other] - bg) > 20).mean() > WM_MAX_BG_DEV:
+            return False
+        text = h <= WM_TEXT_H and w >= WM_MIN_W
+        logo = abs((r[0] + r[1]) / 2 / cw - 0.5) <= 0.03 and h <= WM_LOGO_H and w <= WM_LOGO_W
+        return text or logo
+
+    wm = [r for r in runs if is_watermark(r)]
     if not wm:
         return None
+    acc = np.zeros_like(bright)
+    for r in wm:
+        acc[:, r[0]:r[1]] = bright[:, r[0]:r[1]]
+    # alle übrigen hellen Pixel (Sammlerinfos, Symbole …) zusätzlich schützen
+    keep[top:y1, x0:x1] |= _dilate(bright & ~acc, WM_KEEP_MARGIN + 1)
     bx0, bx1 = min(r[0] for r in wm), max(r[1] for r in wm)
-    ys = np.flatnonzero(bright[:, bx0:bx1].any(axis=1))
+    ys = np.flatnonzero(acc.any(axis=1))
     px, py = 0.015 * cw, 0.008 * ch
-    box = (max(x0 + bx0 - px, x0 + left_end + 1 if left_end else 0), max(frame + 2, top + ys[0] - py),
-           min(W, x0 + bx1 + px), min(H, top + ys[-1] + 1 + py))
-    dark = rgb[top:y1, x0:x1][reg < WM_DARK]
-    color = tuple(int(v) for v in np.median(dark, axis=0)) if len(dark) else (0, 0, 0)
-    return {"box": (box[0] / W, box[1] / H, box[2] / W, box[3] / H), "color": color}
+    # Box auf ganze Analyse-Pixel, damit die Schutzmaske exakt dazu passt
+    X0 = math.floor(max(x0 + bx0 - px, x0 + left_end + 1 if left_end else 0))
+    X1 = math.ceil(min(x1 - sw, x0 + bx1 + px))
+    Y0 = math.floor(max(frame + 2, top + ys[0] - py))
+    Y1 = math.ceil(min(y1 + round(fy * H), top + ys[-1] + 1 + py))
+    # Übermalt wird nur die Schrift samt schmalem Saum (Kantenglättung), nie die ganze Box.
+    paint = np.zeros((H, W), bool)
+    paint[top:y1, x0:x1] = _dilate(acc, WM_HALO)
+    paint &= ~keep
+    # Nur auf schwarzem Hintergrund: alles im Saum außer der Schrift selbst muss schwarz sein
+    stroke = np.zeros((H, W), bool)
+    stroke[top:y1, x0:x1] = _dilate(reg > WM_DARK, 1)
+    around = paint & ~stroke
+    if around.any():
+        dev = np.abs(rgb[around].astype(np.int16) - np.array(color)).max(axis=1)
+        if (rgb[around].max(axis=1) > WM_BLACK).mean() > WM_MAX_BG_DEV or (dev > WM_BG_TOL).mean() > WM_MAX_BG_DEV:
+            return None  # Hintergrund nicht einfarbig schwarz (z.B. dunkles Bild, das bis in den Rand reicht)
+    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy()}
 
 
 def _rotate_box(box: tuple, rotation: int) -> tuple:
@@ -409,11 +507,16 @@ def detect_watermark(path: Path, card: dict, card_w_mm: float = config.DEFAULT_C
 
 
 def _blackout(im: Image.Image, wm: dict, rotation: int) -> Image.Image:
+    """Nur die Pixel der Maske ``paint`` (Wasserzeichen + Saum) mit der Randfarbe übermalen."""
     w, h = im.size
     x0, y0, x1, y1 = _rotate_box(wm["box"], rotation)
+    bx0, by0 = math.floor(x0 * w), math.floor(y0 * h)
+    bx1, by1 = max(bx0 + 1, math.ceil(x1 * w)), max(by0 + 1, math.ceil(y1 * h))
+    paint = np.rot90(wm["paint"], k={90: -1, 180: 2, 270: 1}.get(rotation, 0))
+    m = Image.fromarray((paint * 255).astype(np.uint8)).resize((bx1 - bx0, by1 - by0), Image.Resampling.BILINEAR)
+    mask = Image.fromarray(np.where(np.asarray(m) >= 128, 255, 0).astype(np.uint8))
     out = im.copy()
-    ImageDraw.Draw(out).rectangle((math.floor(x0 * w), math.floor(y0 * h), math.ceil(x1 * w) - 1,
-                                   math.ceil(y1 * h) - 1), fill=tuple(wm["color"]))
+    out.paste(Image.new("RGB", (bx1 - bx0, by1 - by0), tuple(wm["color"])), (bx0, by0), mask)
     return out
 
 
@@ -569,7 +672,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
                           card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"),
-                          card.get("watermark", "auto"), 6])
+                          card.get("watermark", "auto"), 7])
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"

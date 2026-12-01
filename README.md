@@ -127,10 +127,19 @@ Viele MPC-Fill-Bilder mit schwarzem Rand tragen unten rechts im Rand ein Wasserz
 Erstellers (z.B. JohnPrime, Mitte unten). Die App erkennt das automatisch und **schwärzt**
 diese Fläche mit der Randfarbe – für Vorschau, PDF und Druck.
 
-Erkennung: Unter dem Kartenrahmen muss ein schwarzes Band liegen, das seitlich in einen
-schwarzen Rand übergeht (Karten mit weißem/farbigem Rand und Vollbild-Motive bis zum Rand
-bleiben unberührt). Die Sammlerinfos links (Set, Nummer, Sprache, Künstler) bleiben stehen;
-alle hellen Schrift-/Logo-Blöcke rechts davon werden geschwärzt.
+Es wird **nur das Wasserzeichen selbst** übermalt (Schrift/Logo samt schmalem Saum der
+Kantenglättung), nie eine ganze Fläche – und nur, wenn es eindeutig ist:
+
+- Unter dem Kartenrahmen liegt ein **schwarzer** Rand, der auch seitlich schwarz ist. Rund um das
+  Wasserzeichen muss der Hintergrund einfarbig schwarz sein – auf dunkelblauem/-grauem Rand oder
+  dunklem Bild, das bis in den Rand reicht, bleibt die Karte unverändert.
+- Alles, was mit dem Rahmen verbunden ist und in den Rand ragt, bleibt: **Stärke/Widerstand-Box**,
+  Loyalitäts-Schild, Holo-Stempel, Rahmenschatten.
+- Als Wasserzeichen gilt nur **graue/weiße Schrift in einer Zeile** (oder ein kleines Logo genau
+  in der Mitte). Farbige Symbole (z.B. P/T-Icons), höhere Elemente (Set-Symbol, Loyalitäts-Schild)
+  und die Sammlerinfos links (Set, Nummer, Sprache, Künstler) bleiben stehen.
+
+Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Planeswalker, Spontanzauber …).
 
 - Pro Karte umschaltbar (Doppelklick → *Wasserzeichen*: „Automatisch erkennen und schwärzen“ /
   „Nicht verändern“); dort ist die geschwärzte Fläche rot markiert.
