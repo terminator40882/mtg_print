@@ -223,6 +223,7 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .detail .preview { width: 300px; flex: none; position: relative; }
 .detail .preview img { width: 100%; display: block; }
 .detail .preview .cut { position: absolute; border: 1.5px dashed #ff2d6f; box-shadow: 0 0 0 9999px rgba(255,255,255,.35); pointer-events: none; }
+.detail .preview .wm-box { position: absolute; border: 1.5px solid #e5484d; background: rgba(229,72,77,.18); pointer-events: none; }
 .detail .form { flex: 1; min-width: 240px; }
 
 #toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 200; }

@@ -149,6 +149,7 @@ function cardWarnings(c) {
 function cardNotes(c) {
   const n = [];
   if (c.synthetic_bleed && c.bleed_mode !== 'none') n.push({ cls: 'ok', text: 'Ohne Padding erkannt – künstlicher Bleed' });
+  if (c.watermark_box) n.push({ cls: 'ok', text: 'Wasserzeichen geschwärzt' });
   return n;
 }
 
@@ -696,6 +697,7 @@ function setupLibraryEvents() {
   });
   $('#lib-search2').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search').value = S.filter; renderLibrary(); });
   $('#bulk-bleed').innerHTML = Object.entries(S.info.bleed_modes).filter(([k]) => k !== 'custom').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  $('#bulk-wm').innerHTML = Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
 }
 
 async function bulkUpdate(patchFn) {
@@ -726,6 +728,9 @@ function openCardDetail(id) {
       <label class="chk full"><input type="checkbox" id="cd-corners" ${c.fill_corners ? 'checked' : ''}> Transparente (runde) Ecken mit Randfarbe füllen</label>
       <label>Künstl. Bleed</label><select id="cd-fill"><option value="edge" ${c.bleed_fill !== 'mirror' ? 'selected' : ''}>Randpixel verlängern</option><option value="mirror" ${c.bleed_fill === 'mirror' ? 'selected' : ''}>Spiegeln</option></select>
       <div class="note">Gilt nur für Bilder ohne Padding.</div>
+      <label>Wasserzeichen</label><select id="cd-wm">${Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}" ${k === (c.watermark || 'auto') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+      <div class="note">Schrift/Logos im schwarzen Rand unten rechts (z.B. „mpcautofill.com“, „Playtest Card – Not For Sale“).
+        ${c.watermark_box ? '<b>Erkannt und geschwärzt</b> (rot markiert).' : (c.watermark === 'off' ? 'Aus.' : 'Nichts erkannt.')}</div>
       <div class="full muted" style="font-size:12px;line-height:1.6">
         Datei: ${esc(c.original_name)}<br>${c.w} × ${c.h} px · effektiv <b>${c.dpi} DPI</b><br>
         Seitenverhältnis spricht für: <b>${c.suggested_mode === 'none' ? 'ohne Padding' : 'mit Padding (MPC)'}</b><br>
@@ -739,6 +744,13 @@ function openCardDetail(id) {
       const fx = c.fx || 0, fy = c.fy || 0;
       cut.style.left = `${fx * 100}%`; cut.style.right = `${fx * 100}%`;
       cut.style.top = `${fy * 100}%`; cut.style.bottom = `${fy * 100}%`;
+      if (c.watermark_box) {
+        const [x0, y0, x1, y1] = c.watermark_box;
+        const m = document.createElement('div');
+        m.className = 'wm-box';
+        Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
+        $('#cd-prev', bg).appendChild(m);
+      }
       const toggleMm = () => { $('#cd-mm', bg).disabled = $('#cd-mode', bg).value !== 'custom'; };
       $('#cd-mode', bg).addEventListener('change', toggleMm); toggleMm();
     },
@@ -751,6 +763,7 @@ function openCardDetail(id) {
           const patch = {
             name: $('#cd-name', bg).value.trim() || c.name, bleed_mode: $('#cd-mode', bg).value, bleed_mm: Number($('#cd-mm', bg).value),
             rotation: Number($('#cd-rot', bg).value), fill_corners: $('#cd-corners', bg).checked, bleed_fill: $('#cd-fill', bg).value,
+            watermark: $('#cd-wm', bg).value,
           };
           const r = await guard(() => api('PATCH', `/api/cards/${id}`, patch));
           if (!r) return false;
@@ -800,6 +813,7 @@ function openUpload(preFiles = null) {
     <div class="form" style="margin-top:12px">
       <label class="chk full"><input type="checkbox" id="up-corners" ${d.fill_corners ? 'checked' : ''}> Runde/transparente Ecken mit Randfarbe füllen</label>
       <label class="chk full"><input type="checkbox" id="up-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat-Bilder automatisch hochkant drehen</label>
+      <label class="chk full"><input type="checkbox" id="up-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand (unten rechts) automatisch schwärzen</label>
       <label class="chk full"><input type="checkbox" id="up-place" ${S.project ? 'checked' : ''}> Direkt ins Projekt „${esc(S.project ? S.project.name : '')}“ einfügen</label>
       <label>Anzahl je Karte</label><input type="number" id="up-qty" min="1" max="99" value="1">
     </div>
@@ -831,6 +845,7 @@ function openUpload(preFiles = null) {
             bleed_mm: $('#up-mm', bg).value,
             fill_corners: $('#up-corners', bg).checked,
             auto_rotate: $('#up-rotate', bg).checked,
+            watermark: $('#up-wm', bg).checked ? 'auto' : 'off',
             project_id: $('#up-place', bg).checked && S.project ? S.project.id : '',
             quantity: $('#up-qty', bg).value || 1,
           };
@@ -1359,7 +1374,8 @@ function renderSettings() {
   $('#settings-upload').innerHTML = `<div class="form">
     <label>Padding</label><select id="su-mode">${Object.entries(S.info.bleed_modes).map(([k, v]) => `<option value="${k}" ${k === d.bleed_mode ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
     <label class="chk full"><input type="checkbox" id="su-corners" ${d.fill_corners ? 'checked' : ''}> Transparente Ecken füllen</label>
-    <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label></div>`;
+    <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label>
+    <label class="chk full"><input type="checkbox" id="su-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand automatisch schwärzen</label></div>`;
   $('#settings-info').innerHTML = `<h2>System</h2><div class="kv">
     <div>Version</div><div>${esc(S.info.version)}</div>
     ${Object.values(S.info.printers).map((pr) => `<div>${esc(pr.label)}</div><div><code>${esc(pr.uri || 'nicht gesetzt')}</code></div>`).join('')}
@@ -1507,6 +1523,7 @@ const ACTIONS = {
   'lib-select-none': () => { S.libSel.clear(); renderLibrary(); },
   'lib-select-warn': () => { S.libSel = new Set(S.cards.filter((c) => cardWarnings(c).length).map((c) => c.id)); renderLibrary(); },
   'lib-bulk-bleed': () => bulkUpdate(() => ({ bleed_mode: $('#bulk-bleed').value })),
+  'lib-bulk-wm': () => bulkUpdate(() => ({ watermark: $('#bulk-wm').value })),
   'lib-bulk-rotate': () => bulkUpdate((c) => ({ rotation: ((c.rotation || 0) + 90) % 360 })),
   'lib-delete': () => { if (S.libSel.size) deleteCards([...S.libSel]); else toast('Keine Karten ausgewählt'); },
   'lib-add-project': async () => {
@@ -1537,7 +1554,7 @@ const ACTIONS = {
     if (r) { S.settings = r; renderSettings(); }
   },
   'settings-save-upload': async () => {
-    const r = await guard(() => api('PATCH', '/api/settings', { upload_defaults: { bleed_mode: $('#su-mode').value, fill_corners: $('#su-corners').checked, auto_rotate: $('#su-rotate').checked } }), 'Gespeichert');
+    const r = await guard(() => api('PATCH', '/api/settings', { upload_defaults: { bleed_mode: $('#su-mode').value, fill_corners: $('#su-corners').checked, auto_rotate: $('#su-rotate').checked, watermark: $('#su-wm').checked ? 'auto' : 'off' } }), 'Gespeichert');
     if (r) S.settings = r;
   },
 };

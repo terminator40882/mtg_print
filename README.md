@@ -120,6 +120,33 @@ Die Einstellung lässt sich pro Bild nachträglich ändern (Doppelklick auf eine
 Die Bibliothek warnt, wenn das Seitenverhältnis nicht zur gewählten Einstellung passt
 oder die Auflösung unter 300 DPI liegt.
 
+## Wasserzeichen im schwarzen Rand
+
+Viele MPC-Fill-Bilder mit schwarzem Rand tragen unten rechts im Rand ein Wasserzeichen
+(„mpcautofill.com“, „Playtest Card — Not For Sale“, „Not For Sale!“) oder ein Logo des
+Erstellers (z.B. JohnPrime, Mitte unten). Die App erkennt das automatisch und **schwärzt**
+diese Fläche mit der Randfarbe – für Vorschau, PDF und Druck.
+
+Es wird **nur das Wasserzeichen selbst** übermalt (Schrift/Logo samt schmalem Saum der
+Kantenglättung), nie eine ganze Fläche – und nur, wenn es eindeutig ist:
+
+- Unter dem Kartenrahmen liegt ein **schwarzer** Rand, der auch seitlich schwarz ist. Rund um das
+  Wasserzeichen muss der Hintergrund einfarbig schwarz sein – auf dunkelblauem/-grauem Rand oder
+  dunklem Bild, das bis in den Rand reicht, bleibt die Karte unverändert.
+- Alles, was mit dem Rahmen verbunden ist und in den Rand ragt, bleibt: **Stärke/Widerstand-Box**,
+  Loyalitäts-Schild, Holo-Stempel, Rahmenschatten.
+- Als Wasserzeichen gilt nur **graue/weiße Schrift in einer Zeile** (oder ein kleines Logo genau
+  in der Mitte). Farbige Symbole (z.B. P/T-Icons), höhere Elemente (Set-Symbol, Loyalitäts-Schild)
+  und die Sammlerinfos links (Set, Nummer, Sprache, Künstler) bleiben stehen.
+
+Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Planeswalker, Spontanzauber …).
+
+- Pro Karte umschaltbar (Doppelklick → *Wasserzeichen*: „Automatisch erkennen und schwärzen“ /
+  „Nicht verändern“); dort ist die geschwärzte Fläche rot markiert.
+- In der Bibliothek zeigt „Wasserzeichen geschwärzt“, wo etwas erkannt wurde; für mehrere
+  Karten auf einmal gibt es in der Leiste *Wasserzeichen … Setzen*.
+- Standard für neue Uploads: Upload-Dialog bzw. *Einstellungen → Upload*.
+
 ## Bedienung – die wichtigsten Abläufe
 
 **Deck drucken (MPC-Fill):** Bilder (Dateien, Ordner oder ZIP) einfach ins Browserfenster
