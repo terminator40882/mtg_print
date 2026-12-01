@@ -21,6 +21,7 @@ DEFAULT_LAYOUT = {
     "bleed_limit": -1.0,   # Bleed je Seite höchstens so groß (auch außen); negativ = unbegrenzt
     "grid_shift_y": 0.0,   # Raster gegenüber der senkrechten Mitte verschieben (vom Abstand-Modus gesetzt)
     "corner_radius": 0.0,  # Eckenradius der Karte; > 0: Bild samt Bleed mit Radius + Bleed gerundet
+    "hide_cut_marks": False,  # Schnittmarken unabhängig von "cut_marks" weglassen (vom Abstand-Modus gesetzt)
     "spread": False,       # "Maximaler Abstand": Blatt in gleiche Felder teilen, Karte mittig je Feld
     "rotate_cards": False, # Karten um 90° gedreht (quer) platzieren, z.B. 13x18 mit Rand
     "borderless": False,   # Randlos drucken (z.B. 13x18: 2x2 Karten)
@@ -107,16 +108,17 @@ def slots_per_page(layout: dict) -> int:
 SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "narrow": "Schmal"}
 
 # Werte, die der jeweilige Abstand-Modus im Layout setzt (überschreibt das Projekt-Layout).
-_DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0, "corner_radius": 0.0}
+_DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0, "corner_radius": 0.0,
+             "hide_cut_marks": False}
 SPACING_LAYOUTS = {
     "seamless": {"gap": 0.0, "spread": False, **_DEFAULTS},
     "max": {"gap": 0.0, "spread": True, **_DEFAULTS},
     # Schmal: 0,4 mm Bleed rundum, 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) und
     # 9,6 mm senkrecht zwischen den Karten. A4: 3 × 3 Karten. Das Raster sitzt 0,4 mm über der
     # Mitte (6,5 mm Rand oben, 7,3 mm unten). Der Bleed läuft um die runden Kartenecken herum
-    # (Radius Karte 3 mm + 0,4 mm Bleed = 3,4 mm, konzentrisch zur Kartenecke).
+    # (Radius Karte 3 mm + 0,4 mm Bleed = 3,4 mm, konzentrisch zur Kartenecke). Keine Schnittmarken.
     "narrow": {"gap": 2.4, "gap_y": 9.6, "spread": False, "bleed_limit": 0.4, "grid_shift_y": -0.4,
-               "corner_radius": config.CARD_CORNER_RADIUS_MM},
+               "corner_radius": config.CARD_CORNER_RADIUS_MM, "hide_cut_marks": True},
 }
 
 

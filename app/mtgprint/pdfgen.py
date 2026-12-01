@@ -112,7 +112,7 @@ def _end_page(c):
 
 
 def draw_cut_marks(pg: Page, geo: dict, layout: dict):
-    if not layout["cut_marks"]:
+    if not layout["cut_marks"] or layout["hide_cut_marks"]:
         return
     g = geo["grid"]
     off = geo["outer_bleed"] + layout["cut_mark_gap"]

@@ -85,7 +85,8 @@ Im Folieren-Modus ist der Umschalter gelb und die Navbar gelb unterstrichen.
   (1,6 mm weiß zwischen den Bildern) und **9,6 mm** senkrecht zwischen den Karten, **3 × 3 Karten**
   auf A4. Das Raster sitzt 0,4 mm über der senkrechten Mitte (6,5 mm Rand oben, 7,3 mm unten).
   Der Bleed läuft **um die runden Kartenecken herum**: Bild samt Bleed hat abgerundete Ecken mit
-  3,4 mm Radius (Kartenecke 3 mm + 0,4 mm Bleed, konzentrisch).
+  3,4 mm Radius (Kartenecke 3 mm + 0,4 mm Bleed, konzentrisch). Schnittmarken werden in diesem
+  Modus nicht gedruckt (die Projekt-Einstellung bleibt für die anderen Modi erhalten).
   Der im Projekt eingestellte Außen-Bleed bleibt gespeichert und gilt in den anderen Modi wieder.
 
 Hinweis: Bei „Maximaler Abstand“ liegen die Karten auf A4 seitlich nur 3,5 mm vom Blattrand.

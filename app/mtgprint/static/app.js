@@ -362,7 +362,7 @@ function renderPages() {
         ${card ? `<div class="lbl">${si + 1} · ${esc(card.name)}</div>${low}` : (id ? '<small>fehlt</small>' : si + 1)}</div>`;
     });
     // Schnittmarken (wie im PDF) und optionale Schnittlinien
-    if (lay.cut_marks) {
+    if (lay.cut_marks && !lay.hide_cut_marks) {
       const off = g.outer_bleed + lay.cut_mark_gap, len = lay.cut_mark_len;
       const top = g.grid.y - off, bot = g.grid.y + g.grid.h + off, left = g.grid.x - off, right = g.grid.x + g.grid.w + off;
       const lw = Math.max(1, lay.cut_mark_width * k);
@@ -448,7 +448,7 @@ function layoutFormHTML(l, prefix) {
     ${num('cols', 'Spalten', 1, '', '')}
     ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
     <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
-    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Schmal = 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) / 9,6 mm senkrecht, nur 0,4 mm Bleed (auch außen, um die runden Ecken herum), A4: 3 × 3 Karten.</div>
+    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Schmal = 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) / 9,6 mm senkrecht, nur 0,4 mm Bleed (auch außen, um die runden Ecken herum), ohne Schnittmarken, A4: 3 × 3 Karten.</div>
     <h4>Bleed & Position</h4>
     ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
     ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
@@ -456,6 +456,7 @@ function layoutFormHTML(l, prefix) {
     ${num('offset_y', 'Raster-Versatz Y', 0.1, 'mm', 'Bewusste Verschiebung. Druckerfehler bitte über „Kalibrierung“ ausgleichen.')}
     <h4>Schnittmarken & Ausgabe</h4>
     ${chk('cut_marks', 'Schnittmarken im Rand drucken')}
+    ${l.hide_cut_marks ? '<div class="note">Im Abstand-Modus „Schmal“ werden keine Schnittmarken gedruckt.</div>' : ''}
     ${num('cut_mark_len', 'Markenlänge', 0.5, 'mm', '0 = bis zum Blattrand (ideal für Schneidemaschinen)')}
     ${num('cut_mark_width', 'Linienstärke', 0.05)}
     ${num('cut_mark_gap', 'Abstand z. Bild', 0.1)}

@@ -332,3 +332,8 @@ def test_narrow_spacing_rounds_bleed_corners(tmp_path):
     assert px(s["x"] - 0.2, s["y"] - 0.2) == (255, 255, 255)        # äußerste Ecke: weiß (gerundet)
     assert px(s["x"] + 1.0, s["y"] + 1.0) != (255, 255, 255)        # in der Rundung: Farbe
     assert px(s["x"] + 10, s["y"] - 0.2) != (255, 255, 255)         # gerade Kante: Bleed gedruckt
+    # keine Schnittmarken: über der ersten Karte bis zum Blattrand alles weiß
+    assert all(px(s["x"], y) == (255, 255, 255) for y in (0.5, 2.0, 4.0))
+    lay = layout.apply_spacing({"cut_marks": True}, "narrow")
+    assert lay["cut_marks"] and lay["hide_cut_marks"]
+    assert not layout.apply_spacing(lay, "seamless")["hide_cut_marks"]
