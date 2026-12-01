@@ -17,6 +17,10 @@ DEFAULT_LAYOUT = {
     "cols": 0,             # 0 = automatisch (A4: 3)
     "rows": 0,             # 0 = automatisch (A4: 3)
     "gap": 0.0,            # Abstand zwischen Karten; 0 = Karten stoßen aneinander (8 Schnitte)
+    "gap_y": -1.0,         # senkrechter Abstand zwischen den Reihen; negativ = wie "gap"
+    "bleed_limit": -1.0,   # Bleed je Seite höchstens so groß (auch außen); negativ = unbegrenzt
+    "guide_lines": False,  # gestrichelte waagerechte Hilfslinien über jeder Reihe (außer der obersten)
+    "guide_offset": 11.2,  # Abstand Hilfslinie <-> Oberkante der (echten) Karte darunter
     "spread": False,       # "Maximaler Abstand": Blatt in gleiche Felder teilen, Karte mittig je Feld
     "rotate_cards": False, # Karten um 90° gedreht (quer) platzieren, z.B. 13x18 mit Rand
     "borderless": False,   # Randlos drucken (z.B. 13x18: 2x2 Karten)
@@ -36,7 +40,8 @@ DEFAULT_LAYOUT = {
 
 LIMITS = {
     "card_w": (20.0, 200.0), "card_h": (20.0, 280.0), "cols": (0, 10), "rows": (0, 10),
-    "gap": (0.0, 20.0), "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
+    "gap": (0.0, 20.0), "gap_y": (-1.0, 30.0), "bleed_limit": (-1.0, 10.0), "guide_offset": (0.0, 50.0),
+    "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
     "offset_y": (-30.0, 30.0), "min_margin": (0.0, 30.0), "cut_mark_len": (0.0, 50.0),
     "cut_mark_width": (0.05, 2.0), "cut_mark_gap": (0.0, 10.0), "synthetic_bleed": (0.0, 6.0),
 }
@@ -77,13 +82,19 @@ def slot_size(layout: dict) -> tuple[float, float]:
     return layout["card_w"], layout["card_h"]
 
 
+def gaps(layout: dict) -> tuple[float, float]:
+    """Fester Abstand zwischen den Karten (waagerecht, senkrecht), ohne "spread"."""
+    gap_y = layout.get("gap_y", -1.0)
+    return layout["gap"], (layout["gap"] if gap_y < 0 else gap_y)
+
+
 def grid_size(layout: dict) -> tuple[int, int]:
     pw, ph = config.PAPER_SIZES_MM[layout["paper"]]
     cw, ch = slot_size(layout)
-    gap = 0.0 if layout.get("spread") else layout["gap"]  # spread: Raster wie nahtlos
+    gx, gy = (0.0, 0.0) if layout.get("spread") else gaps(layout)  # spread: Raster wie nahtlos
     m = 0.0 if layout.get("borderless") else layout["min_margin"]
-    auto_c = max(1, math.floor((pw - 2 * m + gap) / (cw + gap) + 1e-9))
-    auto_r = max(1, math.floor((ph - 2 * m + gap) / (ch + gap) + 1e-9))
+    auto_c = max(1, math.floor((pw - 2 * m + gx) / (cw + gx) + 1e-9))
+    auto_r = max(1, math.floor((ph - 2 * m + gy) / (ch + gy) + 1e-9))
     return (layout["cols"] or auto_c, layout["rows"] or auto_r)
 
 
@@ -92,7 +103,18 @@ def slots_per_page(layout: dict) -> int:
     return c * r
 
 
-SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand"}
+SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "guides": "Hilfslinien"}
+
+# Werte, die der jeweilige Abstand-Modus im Layout setzt (überschreibt das Projekt-Layout).
+_NO_GUIDES = {"gap_y": -1.0, "bleed_limit": -1.0, "guide_lines": False}
+SPACING_LAYOUTS = {
+    "seamless": {"gap": 0.0, "spread": False, **_NO_GUIDES},
+    "max": {"gap": 0.0, "spread": True, **_NO_GUIDES},
+    # Hilfslinien: 0,4 mm Bleed rundum, 4 mm waagerecht / 15 mm senkrecht zwischen den Karten,
+    # gestrichelte Linie 11,2 mm über der Oberkante jeder Reihe außer der obersten.
+    "guides": {"gap": 4.0, "gap_y": 15.0, "spread": False, "bleed_limit": 0.4,
+               "guide_lines": True, "guide_offset": 11.2},
+}
 
 
 def apply_spacing(layout: dict | None, mode: str | None) -> dict:
@@ -101,11 +123,12 @@ def apply_spacing(layout: dict | None, mode: str | None) -> dict:
     seamless: Karten stoßen aneinander. max: Blatt in Spalten × Zeilen gleich große Felder
     teilen, jede Karte mittig – gleich viel Platz rundum, wenn das Blatt gleichmäßig
     zerschnitten wird (A4 3×3: 7 / 11 mm zwischen den Karten, 3,5 / 5,5 mm zum Rand).
+    guides: 4 mm / 15 mm Abstand, 0,4 mm Bleed und gestrichelte Hilfslinien (A4: 3 × 2 Karten).
     """
     out = normalize_layout(layout)
     if mode not in SPACING_MODES:
         return out
-    return normalize_layout({**out, "gap": 0.0, "spread": mode == "max"})
+    return normalize_layout({**out, **SPACING_LAYOUTS[mode]})
 
 
 def geometry(layout: dict, margins: dict | None = None) -> dict:
@@ -121,13 +144,16 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
         # gleich große Felder, Karte mittig: Abstand zwischen Karten = 2 × Abstand zum Rand
         gap_x, gap_y = max(0.0, pw / cols - cw), max(0.0, ph / rows - ch)
     else:
-        gap_x = gap_y = layout["gap"]
+        gap_x, gap_y = gaps(layout)
     grid_w = cols * cw + (cols - 1) * gap_x
     grid_h = rows * ch + (rows - 1) * gap_y
     x0 = (pw - grid_w) / 2 + layout["offset_x"]
     y0 = (ph - grid_h) / 2 + layout["offset_y"]
     outer = layout["outer_bleed"]
     inner_x, inner_y = gap_x / 2, gap_y / 2
+    if layout["bleed_limit"] >= 0:
+        lim = layout["bleed_limit"]
+        outer, inner_x, inner_y = min(outer, lim), min(inner_x, lim), min(inner_y, lim)
 
     slots = []
     for r in range(rows):
@@ -155,6 +181,10 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
 
     cuts_x = uniq([s["x"] for s in slots] + [s["x"] + cw for s in slots])
     cuts_y = uniq([s["y"] for s in slots] + [s["y"] + ch for s in slots])
+    # Hilfslinien: guide_offset über der Oberkante der echten Karte (nicht des Bleeds),
+    # über der obersten Reihe keine Linie
+    guides_y = ([round(y0 + r * (ch + gap_y) - layout["guide_offset"], 4) for r in range(1, rows)]
+                if layout["guide_lines"] else [])
     pm = margins or config.PRINTER_MARGINS_MM
     margins = {"l": x0, "r": pw - x0 - grid_w, "t": y0, "b": ph - y0 - grid_h}
     if layout["borderless"]:
@@ -171,7 +201,7 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
         "printable": printable,
         "grid": {"x": x0, "y": y0, "w": grid_w, "h": grid_h},
         "outer_bleed": outer,
-        "slots": slots, "cuts_x": cuts_x, "cuts_y": cuts_y,
+        "slots": slots, "cuts_x": cuts_x, "cuts_y": cuts_y, "guides_y": guides_y,
         "num_cuts": len(cuts_x) + len(cuts_y),
         "margins": margins,
         "fits": fits,

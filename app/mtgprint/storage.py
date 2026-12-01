@@ -37,7 +37,7 @@ BUILTIN_SETTINGS = {
         "use_calibration": True,
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
-    "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand), global
+    "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "guides" (Hilfslinien), global
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
     "ui": {},                   # Browser-Einstellungen (Zoom, Schnittlinien, Bleed) als Rückfallwert
@@ -177,7 +177,7 @@ def mode_printer(s: dict | None = None) -> str:
 
 
 def spacing_mode(s: dict | None = None) -> str:
-    """Aktive Abstand-Einstellung: "seamless" oder "max"."""
+    """Aktive Abstand-Einstellung: "seamless", "max" oder "guides"."""
     s = s or get_settings()
     return s["spacing"] if s.get("spacing") in SPACING_MODES else "seamless"
 

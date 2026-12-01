@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage
-from .layout import PRESETS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
+from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("mtgprint")
@@ -89,6 +89,7 @@ def info():
         "modes": config.MODES,
         "mode_labels": config.MODE_LABELS,
         "spacing_modes": SPACING_MODES,
+        "spacing_layouts": SPACING_LAYOUTS,
         "bleed_modes": imaging.BLEED_MODES,
         "watermark_modes": imaging.WATERMARK_MODES,
         "papers": list(config.PAPER_SIZES_MM),

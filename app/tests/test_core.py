@@ -284,3 +284,29 @@ def test_max_spacing_divides_paper_into_equal_fields():
     # 13x18 randlos 2x2
     g = layout.geometry(layout.apply_spacing(layout.PRESETS["13x18-borderless"]["layout"], "max"))
     assert g["gap_x"] == pytest.approx(0.5) and g["gap_y"] == pytest.approx(0.9, abs=1e-3)
+
+
+def test_guides_spacing_bleed_gaps_and_guide_lines():
+    """Hilfslinien: 0,4 mm Bleed, 4 mm waagerecht, Linie 11,2 mm über jeder Reihe außer der obersten."""
+    g = layout.geometry(layout.apply_spacing({}, "guides"))
+    assert (g["gap_x"], g["gap_y"]) == (4.0, 15.0)
+    assert (g["cols"], g["rows"]) == (3, 2)  # 3 Reihen à 88 mm + 2 × 15 mm passen nicht mit Rand auf A4
+    xs = sorted({s["x"] for s in g["slots"]})
+    ys = sorted({s["y"] for s in g["slots"]})
+    assert xs == pytest.approx([6.5, 73.5, 140.5]) and ys == pytest.approx([53.0, 156.0])
+    assert g["outer_bleed"] == pytest.approx(0.4)
+    for s in g["slots"]:
+        assert s["bleed"] == {"l": 0.4, "r": 0.4, "t": 0.4, "b": 0.4}
+    assert g["guides_y"] == pytest.approx([156.0 - 11.2])
+    assert g["printable"] and g["fits"]
+    # Projekt-Außenbleed bleibt erhalten und gilt wieder in den anderen Modi
+    lay = layout.apply_spacing({"outer_bleed": 2.0}, "guides")
+    assert lay["outer_bleed"] == 2.0
+    back = layout.apply_spacing(lay, "seamless")
+    g = layout.geometry(back)
+    assert g["outer_bleed"] == 2.0 and g["guides_y"] == [] and g["gap_y"] == 0.0
+    assert (g["cols"], g["rows"]) == (3, 3)
+    # mit festen 3 Zeilen: eine Linie über Reihe 2 und 3
+    g = layout.geometry(layout.apply_spacing({"rows": 3}, "guides"))
+    ys = sorted({s["y"] for s in g["slots"]})
+    assert g["guides_y"] == pytest.approx([y - 11.2 for y in ys[1:]])

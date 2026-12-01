@@ -129,6 +129,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .cutline.v { width: 0; border-left: 1px dashed rgba(230, 0, 90, .75); }
 .cutline.h { height: 0; border-top: 1px dashed rgba(230, 0, 90, .75); }
 .cutmark { position: absolute; background: #000; pointer-events: none; }
+.guideline { position: absolute; left: 0; height: 0; border-top-style: dashed; pointer-events: none; }
 .page-label { position: absolute; font-size: 8px; color: #888; white-space: nowrap; pointer-events: none; }
 
 .panel { background: #fafbfd; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; }

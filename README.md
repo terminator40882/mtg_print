@@ -73,14 +73,21 @@ Reiter *Kalibrierung*. Jeder Drucker hat **eigene Kalibrierprofile** und ein eig
 Profil – den Laserdrucker also genauso kalibrieren wie den Inkjet (im Modus *Folieren*).
 Im Folieren-Modus ist der Umschalter gelb und die Navbar gelb unterstrichen.
 
-**Abstand – Nahtlos / Maximaler Abstand:** gilt **global für alle Projekte** (Vorschau, PDF,
-Druck, Probeschnitt).
+**Abstand – Nahtlos / Maximaler Abstand / Hilfslinien:** gilt **global für alle Projekte**
+(Vorschau, PDF, Druck, Probeschnitt).
 
 - *Nahtlos*: Karten stoßen aneinander (A4: 8 Schnitte).
 - *Maximaler Abstand*: Das Blatt wird in Spalten × Zeilen **gleich große Felder** geteilt, jede
   Karte sitzt mittig in ihrem Feld – schneidet man das Blatt gleichmäßig, hat jede Karte rundum
   gleich viel Platz. A4 3 × 3: Felder 70 × 99 mm, zwischen den Karten 7 / 11 mm, zum Blattrand
   3,5 / 5,5 mm. Die Kartenzahl pro Seite bleibt gleich.
+- *Hilfslinien*: Nur **0,4 mm Bleed** pro Seite (auch an den Außenkanten), **4 mm** waagerecht
+  und **15 mm** senkrecht zwischen den Karten. Über jeder Kartenreihe außer der obersten liegt
+  eine **gestrichelte waagerechte Linie 11,2 mm über der Oberkante der echten Karte** (nicht des
+  Bleeds), über die ganze Blattbreite. Das Raster ist senkrecht zentriert. Auf A4 passen so
+  **3 × 2 Karten** (Linie bei 144,8 mm, 53 mm Rand oben/unten) – für 3 Zeilen wäre das Blatt
+  zu kurz (3 × 88 + 2 × 15 = 294 mm). Der im Projekt eingestellte Außen-Bleed bleibt gespeichert
+  und gilt in den anderen Modi wieder.
 
 Hinweis: Bei „Maximaler Abstand“ liegen die Karten auf A4 seitlich nur 3,5 mm vom Blattrand.
 Der Inkjet schafft das (3,4 mm), beim Laserdrucker (≈ 4,2 mm Rand) warnt der Editor, dass die

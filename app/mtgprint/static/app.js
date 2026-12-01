@@ -375,6 +375,11 @@ function renderPages() {
         inner += `<div class="cutmark" style="top:${y * k - lw / 2}px;left:${right * k}px;height:${lw}px;width:${(x1 - right) * k}px"></div>`;
       });
     }
+    // Hilfslinien (Modus „Hilfslinien“), gestrichelt wie im PDF
+    (g.guides_y || []).forEach((y) => {
+      const gw = Math.max(1, lay.cut_mark_width * k);
+      inner += `<div class="guideline" style="top:${y * k - gw / 2}px;width:${W}px;border-top-width:${gw}px;border-top-color:${esc(lay.cut_mark_color)}"></div>`;
+    });
     if (S.showCuts) {
       g.cuts_x.forEach((x) => { inner += `<div class="cutline v" style="left:${x * k}px;top:0;height:${H}px"></div>`; });
       g.cuts_y.forEach((y) => { inner += `<div class="cutline h" style="top:${y * k}px;left:0;width:${W}px"></div>`; });
@@ -446,7 +451,7 @@ function layoutFormHTML(l, prefix) {
     ${num('cols', 'Spalten', 1, '', '')}
     ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
     <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
-    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand.</div>
+    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Hilfslinien = 4 mm waagerecht / 15 mm senkrecht, nur 0,4 mm Bleed (auch außen), gestrichelte Linie 11,2 mm über jeder Reihe außer der obersten (A4: 3 × 2 Karten).</div>
     <h4>Bleed & Position</h4>
     ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
     ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
@@ -1398,9 +1403,13 @@ function renderSwitches() {
   const mg = S.project && S.project.max_gap;
   $$('#seg-spacing [data-spacing]').forEach((b) => {
     const k = b.dataset.spacing;
-    const sub = k === 'seamless' ? '0 mm' : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
+    const gl = S.info.spacing_layouts.guides;
+    const sub = k === 'seamless' ? '0 mm' : k === 'guides' ? gapText(gl.gap, gl.gap_y)
+      : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
     b.innerHTML = `${k === 'max' ? 'Max. Abstand' : esc(S.info.spacing_modes[k])} <small>${sub}</small>`;
-    b.title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)' : 'Karten stoßen aneinander';
+    b.title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)'
+      : k === 'guides' ? `${fmt(gl.bleed_limit)} mm Bleed, ${fmt(gl.gap)} mm waagerecht / ${fmt(gl.gap_y)} mm senkrecht zwischen den Karten, gestrichelte Linie ${fmt(gl.guide_offset)} mm über jeder Kartenreihe (außer der obersten)`
+      : 'Karten stoßen aneinander';
     b.classList.toggle('active', k === S.settings.spacing);
   });
   document.body.classList.toggle('mode-foil', isFoil());
