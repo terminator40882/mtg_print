@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mtgprint import calibration, imaging, layout, pdfgen
+from mtgprint import calibration, config, imaging, layout, pdfgen
 
 
 def test_default_grid_is_3x3_with_8_cuts():
@@ -284,3 +284,56 @@ def test_max_spacing_divides_paper_into_equal_fields():
     # 13x18 randlos 2x2
     g = layout.geometry(layout.apply_spacing(layout.PRESETS["13x18-borderless"]["layout"], "max"))
     assert g["gap_x"] == pytest.approx(0.5) and g["gap_y"] == pytest.approx(0.9, abs=1e-3)
+
+
+def test_narrow_spacing_bleed_and_gaps():
+    """Schmal: 0,4 mm Bleed, 1,6 mm weiß waagerecht zwischen den Bildern, 9,6 mm senkrecht."""
+    g = layout.geometry(layout.apply_spacing({}, "narrow"))
+    assert (g["gap_x"], g["gap_y"]) == (2.4, 9.6)
+    assert (g["cols"], g["rows"]) == (3, 3)
+    xs = sorted({s["x"] for s in g["slots"]})
+    ys = sorted({s["y"] for s in g["slots"]})
+    assert xs == pytest.approx([8.1, 73.5, 138.9]) and ys == pytest.approx([6.5, 104.1, 201.7])
+    assert g["margins"]["t"] == pytest.approx(6.5) and g["margins"]["b"] == pytest.approx(7.3)
+    assert g["outer_bleed"] == pytest.approx(0.4)
+    for s in g["slots"]:
+        assert s["bleed"] == {"l": 0.4, "r": 0.4, "t": 0.4, "b": 0.4}
+    # weißer Abstand zwischen den Bildern (ohne Bleed)
+    assert xs[1] - 0.4 - (xs[0] + 63.0 + 0.4) == pytest.approx(1.6)
+    assert "guides_y" not in g
+    assert g["printable"] and g["fits"]
+    assert layout.geometry(layout.apply_spacing({}, "narrow"), config.LASER_MARGINS_MM)["printable"]
+    # Projekt-Außenbleed bleibt erhalten und gilt wieder in den anderen Modi
+    lay = layout.apply_spacing({"outer_bleed": 2.0}, "narrow")
+    assert lay["outer_bleed"] == 2.0
+    g = layout.geometry(layout.apply_spacing(lay, "seamless"))
+    assert g["outer_bleed"] == 2.0 and g["gap_y"] == 0.0
+    assert g["grid"]["y"] == pytest.approx((297 - 264) / 2)
+
+
+def test_narrow_spacing_rounds_bleed_corners(tmp_path):
+    """Schmal: Bild samt Bleed mit runden Ecken (Kartenradius 3 mm + 0,4 mm Bleed)."""
+    import pymupdf
+
+    g = layout.geometry(layout.apply_spacing({}, "narrow"))
+    assert all(s["corner_radius"] == config.CARD_CORNER_RADIUS_MM for s in g["slots"])
+    assert pdfgen.bleed_radius(g["slots"][0], g["slots"][0]["bleed"].values()) == pytest.approx(3.4)
+    assert all(s["corner_radius"] == 0 for s in layout.geometry(layout.apply_spacing({}, "seamless"))["slots"])
+
+    out = tmp_path / "cut.pdf"
+    pdfgen.build_cut_test_pdf(out, layout.apply_spacing({}, "narrow"), None)
+    dpi = 600
+    pix = pymupdf.open(out)[0].get_pixmap(dpi=dpi)
+    s = g["slots"][0]
+
+    def px(x_mm, y_mm):
+        return pix.pixel(round(x_mm / 25.4 * dpi), round(y_mm / 25.4 * dpi))
+
+    assert px(s["x"] - 0.2, s["y"] - 0.2) == (255, 255, 255)        # äußerste Ecke: weiß (gerundet)
+    assert px(s["x"] + 1.0, s["y"] + 1.0) != (255, 255, 255)        # in der Rundung: Farbe
+    assert px(s["x"] + 10, s["y"] - 0.2) != (255, 255, 255)         # gerade Kante: Bleed gedruckt
+    # keine Schnittmarken: über der ersten Karte bis zum Blattrand alles weiß
+    assert all(px(s["x"], y) == (255, 255, 255) for y in (0.5, 2.0, 4.0))
+    lay = layout.apply_spacing({"cut_marks": True}, "narrow")
+    assert lay["cut_marks"] and lay["hide_cut_marks"]
+    assert not layout.apply_spacing(lay, "seamless")["hide_cut_marks"]

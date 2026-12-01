@@ -17,6 +17,11 @@ DEFAULT_LAYOUT = {
     "cols": 0,             # 0 = automatisch (A4: 3)
     "rows": 0,             # 0 = automatisch (A4: 3)
     "gap": 0.0,            # Abstand zwischen Karten; 0 = Karten stoßen aneinander (8 Schnitte)
+    "gap_y": -1.0,         # senkrechter Abstand zwischen den Reihen; negativ = wie "gap"
+    "bleed_limit": -1.0,   # Bleed je Seite höchstens so groß (auch außen); negativ = unbegrenzt
+    "grid_shift_y": 0.0,   # Raster gegenüber der senkrechten Mitte verschieben (vom Abstand-Modus gesetzt)
+    "corner_radius": 0.0,  # Eckenradius der Karte; > 0: Bild samt Bleed mit Radius + Bleed gerundet
+    "hide_cut_marks": False,  # Schnittmarken unabhängig von "cut_marks" weglassen (vom Abstand-Modus gesetzt)
     "spread": False,       # "Maximaler Abstand": Blatt in gleiche Felder teilen, Karte mittig je Feld
     "rotate_cards": False, # Karten um 90° gedreht (quer) platzieren, z.B. 13x18 mit Rand
     "borderless": False,   # Randlos drucken (z.B. 13x18: 2x2 Karten)
@@ -36,7 +41,9 @@ DEFAULT_LAYOUT = {
 
 LIMITS = {
     "card_w": (20.0, 200.0), "card_h": (20.0, 280.0), "cols": (0, 10), "rows": (0, 10),
-    "gap": (0.0, 20.0), "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
+    "gap": (0.0, 20.0), "gap_y": (-1.0, 30.0), "bleed_limit": (-1.0, 10.0),
+    "grid_shift_y": (-30.0, 30.0), "corner_radius": (0.0, 10.0),
+    "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
     "offset_y": (-30.0, 30.0), "min_margin": (0.0, 30.0), "cut_mark_len": (0.0, 50.0),
     "cut_mark_width": (0.05, 2.0), "cut_mark_gap": (0.0, 10.0), "synthetic_bleed": (0.0, 6.0),
 }
@@ -77,13 +84,19 @@ def slot_size(layout: dict) -> tuple[float, float]:
     return layout["card_w"], layout["card_h"]
 
 
+def gaps(layout: dict) -> tuple[float, float]:
+    """Fester Abstand zwischen den Karten (waagerecht, senkrecht), ohne "spread"."""
+    gap_y = layout.get("gap_y", -1.0)
+    return layout["gap"], (layout["gap"] if gap_y < 0 else gap_y)
+
+
 def grid_size(layout: dict) -> tuple[int, int]:
     pw, ph = config.PAPER_SIZES_MM[layout["paper"]]
     cw, ch = slot_size(layout)
-    gap = 0.0 if layout.get("spread") else layout["gap"]  # spread: Raster wie nahtlos
+    gx, gy = (0.0, 0.0) if layout.get("spread") else gaps(layout)  # spread: Raster wie nahtlos
     m = 0.0 if layout.get("borderless") else layout["min_margin"]
-    auto_c = max(1, math.floor((pw - 2 * m + gap) / (cw + gap) + 1e-9))
-    auto_r = max(1, math.floor((ph - 2 * m + gap) / (ch + gap) + 1e-9))
+    auto_c = max(1, math.floor((pw - 2 * m + gx) / (cw + gx) + 1e-9))
+    auto_r = max(1, math.floor((ph - 2 * m + gy) / (ch + gy) + 1e-9))
     return (layout["cols"] or auto_c, layout["rows"] or auto_r)
 
 
@@ -92,7 +105,21 @@ def slots_per_page(layout: dict) -> int:
     return c * r
 
 
-SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand"}
+SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "narrow": "Schmal"}
+
+# Werte, die der jeweilige Abstand-Modus im Layout setzt (überschreibt das Projekt-Layout).
+_DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0, "corner_radius": 0.0,
+             "hide_cut_marks": False}
+SPACING_LAYOUTS = {
+    "seamless": {"gap": 0.0, "spread": False, **_DEFAULTS},
+    "max": {"gap": 0.0, "spread": True, **_DEFAULTS},
+    # Schmal: 0,4 mm Bleed rundum, 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) und
+    # 9,6 mm senkrecht zwischen den Karten. A4: 3 × 3 Karten. Das Raster sitzt 0,4 mm über der
+    # Mitte (6,5 mm Rand oben, 7,3 mm unten). Der Bleed läuft um die runden Kartenecken herum
+    # (Radius Karte 3 mm + 0,4 mm Bleed = 3,4 mm, konzentrisch zur Kartenecke). Keine Schnittmarken.
+    "narrow": {"gap": 2.4, "gap_y": 9.6, "spread": False, "bleed_limit": 0.4, "grid_shift_y": -0.4,
+               "corner_radius": config.CARD_CORNER_RADIUS_MM, "hide_cut_marks": True},
+}
 
 
 def apply_spacing(layout: dict | None, mode: str | None) -> dict:
@@ -101,11 +128,12 @@ def apply_spacing(layout: dict | None, mode: str | None) -> dict:
     seamless: Karten stoßen aneinander. max: Blatt in Spalten × Zeilen gleich große Felder
     teilen, jede Karte mittig – gleich viel Platz rundum, wenn das Blatt gleichmäßig
     zerschnitten wird (A4 3×3: 7 / 11 mm zwischen den Karten, 3,5 / 5,5 mm zum Rand).
+    narrow: 2,4 mm / 9,6 mm Abstand und nur 0,4 mm Bleed (A4: 3 × 3 Karten).
     """
     out = normalize_layout(layout)
     if mode not in SPACING_MODES:
         return out
-    return normalize_layout({**out, "gap": 0.0, "spread": mode == "max"})
+    return normalize_layout({**out, **SPACING_LAYOUTS[mode]})
 
 
 def geometry(layout: dict, margins: dict | None = None) -> dict:
@@ -121,13 +149,16 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
         # gleich große Felder, Karte mittig: Abstand zwischen Karten = 2 × Abstand zum Rand
         gap_x, gap_y = max(0.0, pw / cols - cw), max(0.0, ph / rows - ch)
     else:
-        gap_x = gap_y = layout["gap"]
+        gap_x, gap_y = gaps(layout)
     grid_w = cols * cw + (cols - 1) * gap_x
     grid_h = rows * ch + (rows - 1) * gap_y
     x0 = (pw - grid_w) / 2 + layout["offset_x"]
-    y0 = (ph - grid_h) / 2 + layout["offset_y"]
+    y0 = (ph - grid_h) / 2 + layout["grid_shift_y"] + layout["offset_y"]
     outer = layout["outer_bleed"]
     inner_x, inner_y = gap_x / 2, gap_y / 2
+    if layout["bleed_limit"] >= 0:
+        lim = layout["bleed_limit"]
+        outer, inner_x, inner_y = min(outer, lim), min(inner_x, lim), min(inner_y, lim)
 
     slots = []
     for r in range(rows):
@@ -136,7 +167,7 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
             y = y0 + r * (ch + gap_y)
             slots.append({
                 "index": r * cols + c, "row": r, "col": c, "rotated": bool(layout["rotate_cards"]),
-                "x": x, "y": y, "w": cw, "h": ch,
+                "x": x, "y": y, "w": cw, "h": ch, "corner_radius": layout["corner_radius"],
                 # gewünschte Bleed-Ausdehnung je Seite (wird durch das Bild begrenzt)
                 "bleed": {
                     "l": outer if c == 0 else inner_x,
