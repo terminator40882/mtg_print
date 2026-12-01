@@ -309,3 +309,26 @@ def test_narrow_spacing_bleed_and_gaps():
     g = layout.geometry(layout.apply_spacing(lay, "seamless"))
     assert g["outer_bleed"] == 2.0 and g["gap_y"] == 0.0
     assert g["grid"]["y"] == pytest.approx((297 - 264) / 2)
+
+
+def test_narrow_spacing_rounds_bleed_corners(tmp_path):
+    """Schmal: Bild samt Bleed mit runden Ecken (Kartenradius 3 mm + 0,4 mm Bleed)."""
+    import pymupdf
+
+    g = layout.geometry(layout.apply_spacing({}, "narrow"))
+    assert all(s["corner_radius"] == config.CARD_CORNER_RADIUS_MM for s in g["slots"])
+    assert pdfgen.bleed_radius(g["slots"][0], g["slots"][0]["bleed"].values()) == pytest.approx(3.4)
+    assert all(s["corner_radius"] == 0 for s in layout.geometry(layout.apply_spacing({}, "seamless"))["slots"])
+
+    out = tmp_path / "cut.pdf"
+    pdfgen.build_cut_test_pdf(out, layout.apply_spacing({}, "narrow"), None)
+    dpi = 600
+    pix = pymupdf.open(out)[0].get_pixmap(dpi=dpi)
+    s = g["slots"][0]
+
+    def px(x_mm, y_mm):
+        return pix.pixel(round(x_mm / 25.4 * dpi), round(y_mm / 25.4 * dpi))
+
+    assert px(s["x"] - 0.2, s["y"] - 0.2) == (255, 255, 255)        # äußerste Ecke: weiß (gerundet)
+    assert px(s["x"] + 1.0, s["y"] + 1.0) != (255, 255, 255)        # in der Rundung: Farbe
+    assert px(s["x"] + 10, s["y"] - 0.2) != (255, 255, 255)         # gerade Kante: Bleed gedruckt

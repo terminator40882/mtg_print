@@ -94,6 +94,7 @@ MM_PER_INCH = 25.4
 # Originale Magic-Karten: 63 x 88 mm
 DEFAULT_CARD_W_MM = 63.0
 DEFAULT_CARD_H_MM = 88.0
+CARD_CORNER_RADIUS_MM = 3.0  # Eckenradius einer Magic-Karte (≈ 4,7 % der Breite)
 
 # MPC / MPC-Fill-Bilder: Karte 2.5" x 3.5" plus Bleed. Laut MakePlayingCards
 # ist die Vorlage 822 x 1122 px @ 300 DPI = 2.74" x 3.74", also 0.12" (3.05 mm)

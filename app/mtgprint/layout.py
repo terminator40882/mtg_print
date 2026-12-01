@@ -20,6 +20,7 @@ DEFAULT_LAYOUT = {
     "gap_y": -1.0,         # senkrechter Abstand zwischen den Reihen; negativ = wie "gap"
     "bleed_limit": -1.0,   # Bleed je Seite höchstens so groß (auch außen); negativ = unbegrenzt
     "grid_shift_y": 0.0,   # Raster gegenüber der senkrechten Mitte verschieben (vom Abstand-Modus gesetzt)
+    "corner_radius": 0.0,  # Eckenradius der Karte; > 0: Bild samt Bleed mit Radius + Bleed gerundet
     "spread": False,       # "Maximaler Abstand": Blatt in gleiche Felder teilen, Karte mittig je Feld
     "rotate_cards": False, # Karten um 90° gedreht (quer) platzieren, z.B. 13x18 mit Rand
     "borderless": False,   # Randlos drucken (z.B. 13x18: 2x2 Karten)
@@ -40,7 +41,7 @@ DEFAULT_LAYOUT = {
 LIMITS = {
     "card_w": (20.0, 200.0), "card_h": (20.0, 280.0), "cols": (0, 10), "rows": (0, 10),
     "gap": (0.0, 20.0), "gap_y": (-1.0, 30.0), "bleed_limit": (-1.0, 10.0),
-    "grid_shift_y": (-30.0, 30.0),
+    "grid_shift_y": (-30.0, 30.0), "corner_radius": (0.0, 10.0),
     "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
     "offset_y": (-30.0, 30.0), "min_margin": (0.0, 30.0), "cut_mark_len": (0.0, 50.0),
     "cut_mark_width": (0.05, 2.0), "cut_mark_gap": (0.0, 10.0), "synthetic_bleed": (0.0, 6.0),
@@ -106,14 +107,16 @@ def slots_per_page(layout: dict) -> int:
 SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "narrow": "Schmal"}
 
 # Werte, die der jeweilige Abstand-Modus im Layout setzt (überschreibt das Projekt-Layout).
-_DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0}
+_DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0, "corner_radius": 0.0}
 SPACING_LAYOUTS = {
     "seamless": {"gap": 0.0, "spread": False, **_DEFAULTS},
     "max": {"gap": 0.0, "spread": True, **_DEFAULTS},
     # Schmal: 0,4 mm Bleed rundum, 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) und
     # 9,6 mm senkrecht zwischen den Karten. A4: 3 × 3 Karten. Das Raster sitzt 0,4 mm über der
-    # Mitte (6,5 mm Rand oben, 7,3 mm unten).
-    "narrow": {"gap": 2.4, "gap_y": 9.6, "spread": False, "bleed_limit": 0.4, "grid_shift_y": -0.4},
+    # Mitte (6,5 mm Rand oben, 7,3 mm unten). Der Bleed läuft um die runden Kartenecken herum
+    # (Radius Karte 3 mm + 0,4 mm Bleed = 3,4 mm, konzentrisch zur Kartenecke).
+    "narrow": {"gap": 2.4, "gap_y": 9.6, "spread": False, "bleed_limit": 0.4, "grid_shift_y": -0.4,
+               "corner_radius": config.CARD_CORNER_RADIUS_MM},
 }
 
 
@@ -162,7 +165,7 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
             y = y0 + r * (ch + gap_y)
             slots.append({
                 "index": r * cols + c, "row": r, "col": c, "rotated": bool(layout["rotate_cards"]),
-                "x": x, "y": y, "w": cw, "h": ch,
+                "x": x, "y": y, "w": cw, "h": ch, "corner_radius": layout["corner_radius"],
                 # gewünschte Bleed-Ausdehnung je Seite (wird durch das Bild begrenzt)
                 "bleed": {
                     "l": outer if c == 0 else inner_x,

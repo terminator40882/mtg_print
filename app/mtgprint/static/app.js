@@ -331,6 +331,8 @@ function visRect(slot, card) {
   const b = S.showBleed ? slot.bleed : { l: 0, r: 0, t: 0, b: 0 };
   const l = Math.min(b.l, ax), r = Math.min(b.r, ax), t = Math.min(b.t, ay), bt = Math.min(b.b, ay);
   const v = { x: slot.x - l, y: slot.y - t, w: slot.w + l + r, h: slot.h + t + bt, iw: imgW, ih: imgH, rot };
+  // runde Ecken (Modus „Schmal“): Kartenradius + Bleed, konzentrisch zur Kartenecke
+  v.rad = slot.corner_radius > 0 ? slot.corner_radius + Math.min(l, r, t, bt) : 0;
   // Bild so platzieren, dass sein Mittelpunkt auf der Slotmitte liegt (dann ggf. drehen)
   v.ix = slot.x + slot.w / 2 - v.x - imgW / 2;
   v.iy = slot.y + slot.h / 2 - v.y - imgH / 2;
@@ -350,7 +352,7 @@ function renderPages() {
       const card = id ? S.cardMap[id] : null;
       if (card) {
         const v = visRect(slot, card);
-        inner += `<div class="slot-img" style="left:${v.x * k}px;top:${v.y * k}px;width:${v.w * k}px;height:${v.h * k}px">
+        inner += `<div class="slot-img" style="left:${v.x * k}px;top:${v.y * k}px;width:${v.w * k}px;height:${v.h * k}px;border-radius:${v.rad * k}px">
           <img src="${card.thumb}" draggable="false" style="left:${v.ix * k}px;top:${v.iy * k}px;width:${v.iw * k}px;height:${v.ih * k}px${v.rot ? ';transform:rotate(-90deg)' : ''}"></div>`;
       }
       const sel = S.sel && S.sel.p === pi && S.sel.s === si ? 'sel' : '';
@@ -446,7 +448,7 @@ function layoutFormHTML(l, prefix) {
     ${num('cols', 'Spalten', 1, '', '')}
     ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
     <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
-    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Schmal = 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) / 9,6 mm senkrecht, nur 0,4 mm Bleed (auch außen), A4: 3 × 3 Karten.</div>
+    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Schmal = 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) / 9,6 mm senkrecht, nur 0,4 mm Bleed (auch außen, um die runden Ecken herum), A4: 3 × 3 Karten.</div>
     <h4>Bleed & Position</h4>
     ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
     ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
@@ -1403,7 +1405,7 @@ function renderSwitches() {
       : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
     b.innerHTML = `${k === 'max' ? 'Max. Abstand' : esc(S.info.spacing_modes[k])} <small>${sub}</small>`;
     b.title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)'
-      : k === 'narrow' ? `${fmt(gl.bleed_limit)} mm Bleed, ${fmt(gl.gap)} mm waagerecht / ${fmt(gl.gap_y)} mm senkrecht zwischen den Karten`
+      : k === 'narrow' ? `${fmt(gl.bleed_limit)} mm Bleed mit runden Ecken, ${fmt(gl.gap)} mm waagerecht / ${fmt(gl.gap_y)} mm senkrecht zwischen den Karten`
       : 'Karten stoßen aneinander';
     b.classList.toggle('active', k === S.settings.spacing);
   });

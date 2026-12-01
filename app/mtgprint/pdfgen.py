@@ -42,14 +42,27 @@ class Page:
         c.setLineWidth(width * PT)
         c.line(self.X(x1), self.Y(y1), self.X(x2), self.Y(y2))
 
-    def rect(self, x, y, w, h, stroke=None, fill=None, width=0.2):
+    def rect(self, x, y, w, h, stroke=None, fill=None, width=0.2, radius=0.0):
         c = self.c
         if stroke:
             c.setStrokeColor(HexColor(stroke) if isinstance(stroke, str) else stroke)
             c.setLineWidth(width * PT)
         if fill:
             c.setFillColor(HexColor(fill) if isinstance(fill, str) else fill)
-        c.rect(self.X(x), self.Y(y + h), w * PT, h * PT, stroke=1 if stroke else 0, fill=1 if fill else 0)
+        if radius > 0:
+            c.roundRect(self.X(x), self.Y(y + h), w * PT, h * PT, radius * PT,
+                        stroke=1 if stroke else 0, fill=1 if fill else 0)
+        else:
+            c.rect(self.X(x), self.Y(y + h), w * PT, h * PT, stroke=1 if stroke else 0, fill=1 if fill else 0)
+
+    def _clip(self, clip_rect, radius=0.0):
+        cx, cy, cw, ch = clip_rect
+        p = self.c.beginPath()
+        if radius > 0:
+            p.roundRect(self.X(cx), self.Y(cy + ch), cw * PT, ch * PT, radius * PT)
+        else:
+            p.rect(self.X(cx), self.Y(cy + ch), cw * PT, ch * PT)
+        self.c.clipPath(p, stroke=0, fill=0)
 
     def text(self, x, y, s, size=8, color="#000000", font="Helvetica", align="left", max_w=None):
         c = self.c
@@ -67,25 +80,19 @@ class Page:
         else:
             c.drawString(self.X(x), self.Y(y), s)
 
-    def clip_image(self, reader, img_rect, clip_rect):
+    def clip_image(self, reader, img_rect, clip_rect, radius=0.0):
         c = self.c
         c.saveState()
-        cx, cy, cw, ch = clip_rect
-        p = c.beginPath()
-        p.rect(self.X(cx), self.Y(cy + ch), cw * PT, ch * PT)
-        c.clipPath(p, stroke=0, fill=0)
+        self._clip(clip_rect, radius)
         ix, iy, iw, ih = img_rect
         c.drawImage(reader, self.X(ix), self.Y(iy + ih), iw * PT, ih * PT, mask=None)
         c.restoreState()
 
-    def clip_image_rotated(self, reader, center, iw, ih, clip_rect):
+    def clip_image_rotated(self, reader, center, iw, ih, clip_rect, radius=0.0):
         """Bild (hochkant iw x ih) um 90° gegen den Uhrzeigersinn gedreht um center zeichnen."""
         c = self.c
         c.saveState()
-        cx, cy, cw, ch = clip_rect
-        p = c.beginPath()
-        p.rect(self.X(cx), self.Y(cy + ch), cw * PT, ch * PT)
-        c.clipPath(p, stroke=0, fill=0)
+        self._clip(clip_rect, radius)
         c.translate(self.X(center[0]), self.Y(center[1]))
         c.rotate(90)
         c.drawImage(reader, -iw / 2 * PT, -ih / 2 * PT, iw * PT, ih * PT, mask=None)
@@ -198,6 +205,12 @@ class ImageCache:
         return self._cache[card_id]
 
 
+def bleed_radius(slot: dict, bleeds) -> float:
+    """Eckenradius des Bildes samt Bleed: konzentrisch zur runden Kartenecke (Radius + Bleed)."""
+    r = slot.get("corner_radius", 0.0)
+    return r + min(bleeds) if r > 0 else 0.0
+
+
 def draw_card(pg: Page, slot: dict, entry: tuple):
     reader, fx, fy = entry
     rotated = slot.get("rotated")
@@ -212,11 +225,12 @@ def draw_card(pg: Page, slot: dict, entry: tuple):
     l, r = min(b["l"], ax), min(b["r"], ax)
     t, btm = min(b["t"], ay), min(b["b"], ay)
     clip = (slot["x"] - l, slot["y"] - t, slot["w"] + l + r, slot["h"] + t + btm)
+    radius = bleed_radius(slot, (l, r, t, btm))
     if rotated:
         center = (slot["x"] + slot["w"] / 2, slot["y"] + slot["h"] / 2)
-        pg.clip_image_rotated(reader, center, img_w, img_h, clip)
+        pg.clip_image_rotated(reader, center, img_w, img_h, clip, radius)
     else:
-        pg.clip_image(reader, (slot["x"] - ax, slot["y"] - ay, img_w, img_h), clip)
+        pg.clip_image(reader, (slot["x"] - ax, slot["y"] - ay, img_w, img_h), clip, radius)
 
 
 def _new_canvas(path: Path, geo: dict, title: str) -> rl_canvas.Canvas:
@@ -419,7 +433,8 @@ def build_cut_test_pdf(out: Path, layout_data: dict | None, profile: dict | None
     for s in geo["slots"]:
         col = colors[(s["row"] + s["col"]) % 2]
         b = s["bleed"]
-        pg.rect(s["x"] - b["l"], s["y"] - b["t"], s["w"] + b["l"] + b["r"], s["h"] + b["t"] + b["b"], fill=col)
+        pg.rect(s["x"] - b["l"], s["y"] - b["t"], s["w"] + b["l"] + b["r"], s["h"] + b["t"] + b["b"], fill=col,
+                radius=bleed_radius(s, b.values()))
     for s in geo["slots"]:
         x, y = s["x"], s["y"]
         # Innenrahmen 3 mm vom Rand: nach dem Schneiden müssen alle 4 Abstände gleich sein
