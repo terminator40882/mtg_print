@@ -142,21 +142,6 @@ def draw_cut_marks(pg: Page, geo: dict, layout: dict):
             edge_tick(pw, y, min(g["x"] + g["w"], pw), y)
 
 
-GUIDE_DASH_MM = (2.0, 1.5)  # Strich / Lücke der Hilfslinien
-
-
-def draw_guides(pg: Page, geo: dict, layout: dict):
-    """Gestrichelte waagerechte Hilfslinien über die ganze Blattbreite (Modus "Hilfslinien")."""
-    if not geo.get("guides_y"):
-        return
-    c = pg.c
-    c.saveState()
-    c.setDash([d * PT for d in GUIDE_DASH_MM], 0)
-    for y in geo["guides_y"]:
-        pg.line(0.0, y, geo["page_w"], y, layout["cut_mark_width"], layout["cut_mark_color"])
-    c.restoreState()
-
-
 def draw_label(pg: Page, geo: dict, layout: dict, text: str):
     if not layout["page_label"] or not text:
         return
@@ -268,7 +253,6 @@ def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | Non
             draw_card(pg, slot, entry)
             n_cards += 1
         draw_cut_marks(pg, geo, layout)
-        draw_guides(pg, geo, layout)
         label = f"{project.get('name', '')} · Seite {pi + 1}/{len(all_pages)}"
         if profile and profile.get("id") != "default":
             label += f" · Kalibrierung: {profile.get('name', '')}"
@@ -448,7 +432,6 @@ def build_cut_test_pdf(out: Path, layout_data: dict | None, profile: dict | None
         pg.text(x + cw / 2, y + ch - 10, "Fremde Farbe am Rand = Schnitt daneben", 6, "#333333", align="center",
                 max_w=cw - 8)
     draw_cut_marks(pg, geo, layout)
-    draw_guides(pg, geo, layout)
     label = "Probeschnitt"
     if profile and profile.get("id") != "default":
         label += f" · Kalibrierung: {profile.get('name', '')}"

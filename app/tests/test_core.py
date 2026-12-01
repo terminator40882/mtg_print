@@ -286,26 +286,26 @@ def test_max_spacing_divides_paper_into_equal_fields():
     assert g["gap_x"] == pytest.approx(0.5) and g["gap_y"] == pytest.approx(0.9, abs=1e-3)
 
 
-def test_guides_spacing_bleed_gaps_and_guide_lines():
-    """Hilfslinien: 0,4 mm Bleed, 4 mm waagerecht, Linie 11,2 mm über jeder Reihe außer der obersten."""
-    g = layout.geometry(layout.apply_spacing({}, "guides"))
-    assert (g["gap_x"], g["gap_y"]) == (4.0, 11.6)
+def test_narrow_spacing_bleed_and_gaps():
+    """Schmal: 0,4 mm Bleed, 1,6 mm weiß waagerecht zwischen den Bildern, 9,6 mm senkrecht."""
+    g = layout.geometry(layout.apply_spacing({}, "narrow"))
+    assert (g["gap_x"], g["gap_y"]) == (2.4, 9.6)
     assert (g["cols"], g["rows"]) == (3, 3)
     xs = sorted({s["x"] for s in g["slots"]})
     ys = sorted({s["y"] for s in g["slots"]})
-    assert xs == pytest.approx([6.5, 73.5, 140.5]) and ys == pytest.approx([4.5, 104.1, 203.7])
-    assert g["margins"]["t"] == pytest.approx(4.5) and g["margins"]["b"] == pytest.approx(5.3)
+    assert xs == pytest.approx([8.1, 73.5, 138.9]) and ys == pytest.approx([6.5, 104.1, 201.7])
+    assert g["margins"]["t"] == pytest.approx(6.5) and g["margins"]["b"] == pytest.approx(7.3)
     assert g["outer_bleed"] == pytest.approx(0.4)
     for s in g["slots"]:
         assert s["bleed"] == {"l": 0.4, "r": 0.4, "t": 0.4, "b": 0.4}
-    assert g["guides_y"] == pytest.approx([y - 11.2 for y in ys[1:]])
-    # Linie 0,4 mm unter der Karte darüber (= an deren Bleed-Kante)
-    assert [gy - (y + 88.0) for gy, y in zip(g["guides_y"], ys)] == pytest.approx([0.4, 0.4])
+    # weißer Abstand zwischen den Bildern (ohne Bleed)
+    assert xs[1] - 0.4 - (xs[0] + 63.0 + 0.4) == pytest.approx(1.6)
+    assert "guides_y" not in g
     assert g["printable"] and g["fits"]
-    assert layout.geometry(layout.apply_spacing({}, "guides"), config.LASER_MARGINS_MM)["printable"]
+    assert layout.geometry(layout.apply_spacing({}, "narrow"), config.LASER_MARGINS_MM)["printable"]
     # Projekt-Außenbleed bleibt erhalten und gilt wieder in den anderen Modi
-    lay = layout.apply_spacing({"outer_bleed": 2.0}, "guides")
+    lay = layout.apply_spacing({"outer_bleed": 2.0}, "narrow")
     assert lay["outer_bleed"] == 2.0
     g = layout.geometry(layout.apply_spacing(lay, "seamless"))
-    assert g["outer_bleed"] == 2.0 and g["guides_y"] == [] and g["gap_y"] == 0.0
+    assert g["outer_bleed"] == 2.0 and g["gap_y"] == 0.0
     assert g["grid"]["y"] == pytest.approx((297 - 264) / 2)

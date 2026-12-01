@@ -82,28 +82,28 @@ def test_spacing_toggle_changes_geometry_and_pdf():
         assert c.get(f"/api/projects/{pid}").json()["geometry"]["num_cuts"] == 8
 
 
-def test_guides_spacing_reflows_and_draws_dashed_lines():
+def test_narrow_spacing_pdf_without_dashed_lines():
     import pymupdf
 
     with TestClient(app) as c:
         pid = c.get("/api/projects").json()[0]["id"]
         files = [("files", (f"K{i}.png", _png((i * 20, 0, 0)), "image/png")) for i in range(9)]
         c.post("/api/cards/upload", data={"project_id": pid, "quantity": "1"}, files=files)
-        assert c.patch("/api/settings", json={"spacing": "guides"}).json()["spacing"] == "guides"
+        assert c.patch("/api/settings", json={"spacing": "narrow"}).json()["spacing"] == "narrow"
         p = c.get(f"/api/projects/{pid}").json()
         g = p["geometry"]
-        assert (g["cols"], g["rows"], g["gap_x"], g["gap_y"]) == (3, 3, 4.0, 11.6)
-        assert g["guides_y"] == pytest.approx([92.9, 192.5])
+        assert (g["cols"], g["rows"], g["gap_x"], g["gap_y"]) == (3, 3, 2.4, 9.6)
         assert [sum(1 for x in pg if x) for pg in p["pages"]] == [9]
         r = c.post(f"/api/projects/{pid}/pdf", json={})
         assert r.status_code == 200 and r.json()["cards"] == 9
         doc = pymupdf.open(stream=c.get(r.json()["url"]).content, filetype="pdf")
         assert doc.page_count == 1
-        dashed = [d for d in doc[0].get_drawings() if d.get("dashes") and d["dashes"] != "[] 0"]
-        assert sorted(d["rect"].y0 for d in dashed) == pytest.approx([y * 72 / 25.4 for y in (92.9, 192.5)], abs=0.1)
-        c.patch("/api/settings", json={"spacing": "seamless"})
-        p = c.get(f"/api/projects/{pid}").json()
-        assert p["geometry"]["guides_y"] == [] and [sum(1 for x in pg if x) for pg in p["pages"]] == [9]
+        assert not [d for d in doc[0].get_drawings() if d.get("dashes") and d["dashes"] != "[] 0"]
+
+
+def test_old_guides_spacing_setting_migrates_to_narrow():
+    config.SETTINGS_FILE.write_text(json.dumps({"spacing": "guides"}))
+    assert storage.get_settings()["spacing"] == "narrow"
 
 
 def test_calibration_profiles_per_printer():
