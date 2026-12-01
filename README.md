@@ -93,6 +93,33 @@ Hinweis: Bei „Maximaler Abstand“ liegen die Karten auf A4 seitlich nur 3,5 m
 Der Inkjet schafft das (3,4 mm), beim Laserdrucker (≈ 4,2 mm Rand) warnt der Editor, dass die
 Karten in den nicht bedruckbaren Rand reichen.
 
+## Farbanpassung pro Drucker
+
+Unter *Drucker → Farbanpassung* lassen sich die Farbbestandteile **Cyan, Magenta, Gelb und
+Schwarz** einzeln verstärken oder abschwächen (−50 % … +100 %). Die Werte werden **je Drucker
+dauerhaft** gespeichert (`settings.json` → `print.color_by_printer`, auch im Konfig-Export)
+und beim Drucken auf die Kartenbilder angewendet – treiberlose IPP-Drucker bieten dafür selbst
+keine Optionen. Papierweiß und volles Schwarz bleiben unverändert, verstärkt werden helle und
+mittlere Töne. Eine Live-Vorschau (Farbtafel + erste Karte des Projekts) zeigt die Wirkung.
+
+- Beim **Laserdrucker** (nur Schwarz) gibt es nur den Regler *Schwarz* – mehr Schwarz = mehr
+  Toner, z.B. für besseres Folieren. Die Vorschau ist dort in Graustufen.
+- Im Druckdialog lässt sich die Anpassung für einen einzelnen Druck abschalten; PDF-Downloads
+  nutzen sie, solange *PDF-Downloads ebenfalls mit Farbanpassung erzeugen* aktiv ist.
+- Aktive Werte stehen in der Seitenbeschriftung (z.B. „Farbe: C +10 %, K +20 %“).
+
+Per API:
+
+```bash
+curl -X POST http://localhost:8087/api/printer/color -H 'Content-Type: application/json' \
+     -d '{"printer": "inkjet", "color": {"cyan": 10, "black": 20}}'
+```
+
+Fehlende Bestandteile werden dabei auf 0 gesetzt; mit `"merge": true` bleiben sie, wie sie
+sind. `GET /api/printer/color?printer=laser` liest die Werte,
+`GET /api/printer/color/preview?printer=inkjet&cyan=20[&card=<id>]` liefert ein Vorschaubild.
+Beim PDF/Druck eines Projekts schaltet `"color_adjust": false` die Anpassung ab.
+
 ## Konfiguration exportieren / als Standard hinterlegen
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte

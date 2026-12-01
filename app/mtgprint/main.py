@@ -15,10 +15,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 
-from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage
+from . import __version__, calibration, color, config, imaging, mpcfill, pdfgen, printer, storage
 from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -75,6 +76,11 @@ def _geometry(layout: dict, s: dict | None = None) -> dict:
 
 def _print_opts(s: dict, pid: str) -> dict:
     return s["print"]["options_by_printer"].get(pid, {})
+
+
+def _color_adj(s: dict, pid: str) -> dict:
+    """Gespeicherte Farbanpassung (C/M/Y/K in %) des Druckers."""
+    return color.normalize(s["print"]["color_by_printer"].get(pid))
 
 
 @app.get("/api/info")
@@ -525,7 +531,10 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
-    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi)
+    # Farbanpassung des Druckers (abschaltbar mit "color_adjust": false)
+    adj = _color_adj(s, printer_id) if payload.get("color_adjust", True) else None
+    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi, color_adjust=adj)
+    result["color"] = color.describe(adj)
     _cleanup_exports()
     return out, result, p
 
@@ -651,6 +660,9 @@ def printer_status(project_id: str = "", paper: str = "", borderless: bool = Fal
         "paper_check": printer.paper_check(paper, pid) if st["configured"] else None,
         "page_sizes": printer.ppd_page_sizes(pid) if opts else [],
         "saved": saved,
+        "color": _color_adj(s, pid),
+        "color_channels": color.CHANNELS,
+        "color_range": [color.MIN_PCT, color.MAX_PCT],
         "raster_dpi": printer.raster_dpi(
             printer.effective_options(saved, pid=pid).get("cupsPrintQuality"), pid=pid) if opts else None,
     }
@@ -668,6 +680,64 @@ def printer_options(payload: dict = Body(...)):
     s["print"]["options_by_printer"][pid] = {k: str(v) for k, v in (payload.get("options") or {}).items()}
     storage.save_settings(s)
     return {"printer": pid, "effective": printer.effective_options(s["print"]["options_by_printer"][pid], pid=pid)}
+
+
+@app.get("/api/printer/color")
+def printer_color_get(printer_id: str = Query("", alias="printer")):
+    s = storage.get_settings()
+    pid = _pid(printer_id, s)
+    adj = _color_adj(s, pid)
+    return {"printer": pid, "color": adj, "description": color.describe(adj),
+            "channels": color.CHANNELS, "range": [color.MIN_PCT, color.MAX_PCT]}
+
+
+@app.post("/api/printer/color")
+def printer_color_set(payload: dict = Body(...)):
+    """Farbanpassung des Druckers speichern: {"printer": "inkjet", "color": {"cyan": 10, "black": 20}}.
+
+    Fehlende Bestandteile werden auf 0 gesetzt; mit "merge": true bleiben sie unverändert."""
+    s = storage.get_settings()
+    pid = _pid(payload.get("printer"), s)
+    new = payload.get("color") or {}
+    if not isinstance(new, dict):
+        raise ValueError("color muss ein Objekt sein, z.B. {\"cyan\": 10}")
+    unknown = sorted(set(new) - set(color.CHANNELS))
+    if unknown:
+        raise ValueError(f"Unbekannte Farbbestandteile: {', '.join(unknown)} (erlaubt: {', '.join(color.CHANNELS)})")
+    base = _color_adj(s, pid) if payload.get("merge") else {}
+    s["print"]["color_by_printer"][pid] = color.normalize({**base, **new})
+    storage.save_settings(s)
+    return printer_color_get(pid)
+
+
+@app.get("/api/printer/color/preview")
+def printer_color_preview(printer_id: str = Query("", alias="printer"), card: str = "",
+                          cyan: float | None = None, magenta: float | None = None,
+                          yellow: float | None = None, black: float | None = None):
+    """Vorschau (JPEG): Kartenbild bzw. Farbtafel mit der Farbanpassung.
+
+    Ohne Werte in der URL gilt die gespeicherte Anpassung des Druckers. Druckt der
+    Drucker nur Schwarz (Laser), ist die Vorschau in Graustufen."""
+    pid = _pid(printer_id)
+    vals = {"cyan": cyan, "magenta": magenta, "yellow": yellow, "black": black}
+    if all(v is None for v in vals.values()):
+        adj = _color_adj(storage.get_settings(), pid)
+    else:
+        adj = color.normalize({k: v for k, v in vals.items() if v is not None})
+    if card:
+        if card not in storage.get_cards():
+            raise HTTPException(404, "Karte nicht gefunden")
+        card_thumb(card)  # erzeugt das Thumbnail, falls es fehlt
+        with Image.open(config.THUMBS_DIR / f"{card}.jpg") as im:
+            img = im.convert("RGB")
+    else:
+        img = color.test_chart()
+    out = color.apply(img, adj)
+    if printer.monochrome(pid):
+        out = out.convert("L")
+    buf = io.BytesIO()
+    out.save(buf, "JPEG", quality=90)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/printer/jobs")

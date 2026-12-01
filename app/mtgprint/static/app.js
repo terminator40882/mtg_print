@@ -957,14 +957,14 @@ function profileOptions(selected) {
 
 async function exportPdf(download) {
   await flushSave();
-  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter() }));
+  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, color_adjust: S.settings.print.color_in_pdf !== false, printer: curPrinter() }));
   if (!r) return;
   if (r.missing.length) toast(`${r.missing.length} Bild(er) fehlen`, 'bad');
   if (download) {
     const a = document.createElement('a');
     a.href = `${r.url}?download=1`; a.download = r.file; document.body.appendChild(a); a.click(); a.remove();
   } else window.open(r.url, '_blank');
-  toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}`, 'ok');
+  toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}${r.color ? ` · Farbe ${r.color}` : ''}`, 'ok');
 }
 
 async function openPrintDialog() {
@@ -1012,6 +1012,7 @@ async function openPrintDialog() {
       <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
       ${optSel('MediaType')}${optSel('cupsPrintQuality')}${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
       ${pr.monochrome ? '<div class="alert info">Laserdrucker: Druck <b>nur in Schwarz/Graustufen</b> – es wird kein Farbtoner verwendet.</div>' : ''}
+      ${colorDesc(pr.color) ? `<label class="chk full"><input type="checkbox" id="pr-color" checked> Farbanpassung des Druckers anwenden (${esc(colorDesc(pr.color))})</label>` : ''}
       <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
       <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
     </div>`;
@@ -1027,7 +1028,7 @@ async function openPrintDialog() {
           if ($('#pr-remember', bg).checked) await api('POST', '/api/printer/options', { options: p.options, printer: curPrinter() });
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
-          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
+          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten${r.color ? `, Farbe ${r.color}` : ''})`, 'ok', 7000);
           refreshPrinterPill();
           return true;
         },
@@ -1040,7 +1041,8 @@ async function openPrintDialog() {
     const options = {};
     $$('[data-opt]', bg).forEach((s) => { if (s.value) options[s.dataset.opt] = s.value; });
     const prof = $('#pr-profile', bg).value;
-    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options, printer: curPrinter() };
+    const col = $('#pr-color', bg);
+    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options, printer: curPrinter(), color_adjust: col ? col.checked : true };
   }
 }
 
@@ -1081,6 +1083,7 @@ async function renderPrinter() {
     return `<div class="ink"><span>${esc(m.name)}</span><div class="bar"><div style="width:${lvl ?? 0}%;background:#${esc(col)}"></div></div><span>${lvl == null ? '?' : `${lvl}%`}</span></div>`;
   }).join('') : '<div class="muted">Keine Daten (Drucker nicht erreichbar?)</div>'}
     ${pr.kind === 'inkjet' ? '<div class="hint">Bei MegaTank-Druckern schätzt der Drucker den Füllstand – nachfüllen nach Sichtprüfung.</div>' : ''}`;
+  renderColor(pr);
 
   if (!pr.options.length) {
     $('#printer-options').innerHTML = '<h2>Druckoptionen</h2><div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div>';
@@ -1096,6 +1099,76 @@ async function renderPrinter() {
       <div class="hint" style="margin-top:10px">Vom Drucker gemeldete Papiertypen (IPP): ${a ? esc(a.media_types.join(', ')) : '–'}</div>`;
   }
   renderJobs();
+}
+
+// ------------------------------------------------------------------ Farbanpassung (pro Drucker)
+const COLOR_SHORT = { cyan: 'C', magenta: 'M', yellow: 'Y', black: 'K' };
+const COLOR_SWATCH = { cyan: '#00a6d6', magenta: '#d6007e', yellow: '#f2d100', black: '#222' };
+
+function colorDesc(c) {
+  return Object.entries(c || {}).filter(([, v]) => v).map(([k, v]) => `${COLOR_SHORT[k]} ${v > 0 ? '+' : ''}${v} %`).join(', ');
+}
+
+function colorChannels(pr) {
+  // Laserdrucker (nur Schwarz): Farbbestandteile spielen keine Rolle
+  return Object.keys(pr.color_channels || {}).filter((k) => !pr.monochrome || k === 'black');
+}
+
+function readColorForm() {
+  const c = { ...((S.printer && S.printer.color) || {}) };
+  $$('#printer-color [data-color]').forEach((el) => { c[el.dataset.color] = Number(el.value) || 0; });
+  return c;
+}
+
+function updateColorPreview() {
+  const box = $('#printer-color');
+  if (!box || !$('#color-dirty', box)) return;
+  const c = readColorForm();
+  $$('[data-color-val]', box).forEach((el) => { const v = c[el.dataset.colorVal]; el.textContent = `${v > 0 ? '+' : ''}${v} %`; });
+  const q = Object.entries(c).map(([k, v]) => `${k}=${v}`).join('&');
+  const saved = (S.printer && S.printer.color) || {};
+  const dirty = Object.keys(c).some((k) => (saved[k] || 0) !== c[k]);
+  const badge = $('#color-dirty', box);
+  badge.textContent = dirty ? 'nicht gespeichert' : (colorDesc(saved) ? 'gespeichert' : 'Original');
+  badge.className = `badge ${dirty ? 'warn' : 'ok'}`;
+  clearTimeout(updateColorPreview.t);
+  updateColorPreview.t = setTimeout(() => {
+    $$('img[data-preview]', box).forEach((img) => {
+      const card = img.dataset.preview;
+      img.src = `/api/printer/color/preview?printer=${curPrinter()}&${q}${card ? `&card=${encodeURIComponent(card)}` : ''}`;
+    });
+  }, 150);
+}
+
+function renderColor(pr) {
+  const box = $('#printer-color');
+  if (!box || !pr.color_channels) return;
+  const [min, max] = pr.color_range || [-50, 100];
+  const chans = colorChannels(pr);
+  const card = S.project ? (S.project.pages.flat().find((id) => id && S.cardMap && S.cardMap[id]) || '') : '';
+  const pdf = S.settings.print.color_in_pdf !== false;
+  box.innerHTML = `<h2>Farbanpassung – ${esc(pr.label)} <span id="color-dirty" class="badge"></span></h2>
+    <div class="hint">Einzelne Farbbestandteile stärker oder schwächer drucken. Gilt dauerhaft für <b>diesen Drucker</b>
+      und wird beim Drucken auf die Kartenbilder angewendet (Papierweiß und volles Schwarz bleiben unverändert).
+      ${pr.monochrome ? 'Der Laserdrucker druckt nur Schwarz: <b>Schwarz</b> verstärken = mehr Toner (z.B. für besseres Folieren).' : ''}</div>
+    <div class="color-sliders">${chans.map((k) => `
+      <label for="col-${k}"><span class="swatch" style="background:${COLOR_SWATCH[k]}"></span>${esc(pr.color_channels[k])}</label>
+      <input type="range" id="col-${k}" data-color="${k}" min="${min}" max="${max}" step="1" value="${pr.color[k] || 0}">
+      <span class="color-val" data-color-val="${k}"></span>`).join('')}
+    </div>
+    <div class="color-preview">
+      <figure><img data-preview="" alt="Farbtafel"><figcaption>Farbtafel (C, M, Y, K, R, G, B, Farbkreis)</figcaption></figure>
+      ${card ? `<figure><img data-preview="${esc(card)}" alt="Karte"><figcaption>${esc((S.cardMap[card] || {}).name || 'Karte')}</figcaption></figure>` : ''}
+    </div>
+    <label class="chk"><input type="checkbox" id="color-pdf" ${pdf ? 'checked' : ''}> PDF-Downloads ebenfalls mit Farbanpassung erzeugen</label>
+    <div class="note">Die Vorschau am Bildschirm ist nur eine Annäherung – am besten eine Seite testdrucken. Ist eine Anpassung aktiv,
+      steht sie in der Seitenbeschriftung (z.B. „Farbe: C +10 %“).</div>
+    <div class="btn-row">
+      <button class="btn" data-action="printer-color-reset">Alle auf 0</button>
+      <button class="btn primary" data-action="printer-color-save">Speichern</button>
+    </div>`;
+  box.oninput = updateColorPreview;
+  updateColorPreview();
 }
 
 async function renderJobs() {
@@ -1551,6 +1624,15 @@ const ACTIONS = {
     S.settings = await api('PATCH', '/api/settings', { print: { use_calibration: $('#use-calib').checked } });
     toast('Druckoptionen gespeichert', 'ok');
     renderPrinter();
+  },
+  'printer-color-reset': () => { $$('#printer-color [data-color]').forEach((el) => { el.value = 0; }); updateColorPreview(); },
+  'printer-color-save': async () => {
+    const r = await guard(() => api('POST', '/api/printer/color', { printer: curPrinter(), color: readColorForm() }));
+    if (!r) return;
+    S.settings = await api('PATCH', '/api/settings', { print: { color_in_pdf: $('#color-pdf').checked } });
+    if (S.printer) S.printer.color = r.color;
+    toast(r.description ? `Farbanpassung für ${printerLabel()} gespeichert: ${r.description}` : `Farbanpassung für ${printerLabel()} zurückgesetzt`, 'ok');
+    updateColorPreview();
   },
   'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {}, printer: curPrinter() }), 'Zurückgesetzt'); renderPrinter(); },
   'printer-diagnostics': showDiagnostics,

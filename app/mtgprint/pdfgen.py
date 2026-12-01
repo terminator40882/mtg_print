@@ -13,7 +13,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from . import calibration, config, imaging
+from . import calibration, color, config, imaging
 from .layout import geometry, normalize_layout
 
 PT = 72.0 / 25.4  # PDF-Punkte pro mm
@@ -168,9 +168,11 @@ class ImageCache:
     reichen Threads. reportlab dedupliziert identische Bilder im PDF.
     """
 
-    def __init__(self, cards: dict, layout: dict, max_dpi: float | None = None):
+    def __init__(self, cards: dict, layout: dict, max_dpi: float | None = None,
+                 color_adjust: dict | None = None):
         self.cards = cards
         self.layout = layout
+        self.color_adjust = color_adjust
         q = layout["quality"]
         dpi = imaging.QUALITY_MAX_DPI[q]
         if max_dpi:
@@ -187,7 +189,7 @@ class ImageCache:
             return None
         data, fx, fy = imaging.pdf_image(path, card, self.layout["quality"], self.max_dpi,
                                          self.layout["synthetic_bleed"], self.layout["card_w"],
-                                         self.layout["card_h"])
+                                         self.layout["card_h"], self.color_adjust)
         src = str(data) if isinstance(data, Path) else ImageReader(io.BytesIO(data))
         return src, fx, fy
 
@@ -242,15 +244,17 @@ def _new_canvas(path: Path, geo: dict, title: str) -> rl_canvas.Canvas:
 
 
 def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | None = None,
-                      pages: list[int] | None = None, max_dpi: float | None = None) -> dict:
-    """max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken."""
+                      pages: list[int] | None = None, max_dpi: float | None = None,
+                      color_adjust: dict | None = None) -> dict:
+    """max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken.
+    color_adjust: Farbanpassung des Druckers (C/M/Y/K verstärken), None = unverändert."""
     layout = normalize_layout(project.get("layout"))
     geo = geometry(layout)
     all_pages = project.get("pages", [])
     indices = pages if pages is not None else list(range(len(all_pages)))
     indices = [i for i in indices if 0 <= i < len(all_pages)]
     c = _new_canvas(out, geo, project.get("name", "MTG Proxies"))
-    cache = ImageCache(cards, layout, max_dpi)
+    cache = ImageCache(cards, layout, max_dpi, color_adjust)
     cache.prefetch(s for pi in indices for s in all_pages[pi])
     missing = set()
     n_cards = 0
@@ -270,6 +274,8 @@ def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | Non
         label = f"{project.get('name', '')} · Seite {pi + 1}/{len(all_pages)}"
         if profile and profile.get("id") != "default":
             label += f" · Kalibrierung: {profile.get('name', '')}"
+        if not color.is_neutral(color_adjust):
+            label += f" · Farbe: {color.describe(color_adjust)}"
         draw_label(pg, geo, layout, label)
         _end_page(c)
     if not indices:

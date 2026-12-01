@@ -10,7 +10,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-from . import calibration, config
+from . import calibration, color, config
 from .layout import DEFAULT_LAYOUT, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
@@ -34,7 +34,10 @@ BUILTIN_SETTINGS = {
     "print": {
         # CUPS/PPD-Optionen je Drucker, z.B. {"inkjet": {"MediaType": "PhotographicGlossy"}}
         "options_by_printer": {pid: {} for pid in config.PRINTERS},
+        # Farbanpassung je Drucker in Prozent, z.B. {"inkjet": {"cyan": 10, "black": 20}}
+        "color_by_printer": {pid: dict(color.NEUTRAL) for pid in config.PRINTERS},
         "use_calibration": True,
+        "color_in_pdf": True,   # PDF-Downloads ebenfalls mit der Farbanpassung des Druckers
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
     "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (schmal), global
@@ -96,6 +99,9 @@ def _sanitize(s: dict) -> dict:
         s["spacing"] = "seamless"
     ids = {p["id"] for p in s["profiles"]}
     obp = s["print"].setdefault("options_by_printer", {})
+    cbp = s["print"].get("color_by_printer")
+    cbp = cbp if isinstance(cbp, dict) else {}
+    s["print"]["color_by_printer"] = {pid: color.normalize(cbp.get(pid)) for pid in config.PRINTERS}
     ap = s["active_profile"] if isinstance(s.get("active_profile"), dict) else {}
     for pid in config.PRINTERS:
         obp.setdefault(pid, {})
