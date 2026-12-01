@@ -21,6 +21,7 @@ DEFAULT_LAYOUT = {
     "bleed_limit": -1.0,   # Bleed je Seite höchstens so groß (auch außen); negativ = unbegrenzt
     "guide_lines": False,  # gestrichelte waagerechte Hilfslinien über jeder Reihe (außer der obersten)
     "guide_offset": 11.2,  # Abstand Hilfslinie <-> Oberkante der (echten) Karte darunter
+    "grid_shift_y": 0.0,   # Raster gegenüber der senkrechten Mitte verschieben (vom Abstand-Modus gesetzt)
     "spread": False,       # "Maximaler Abstand": Blatt in gleiche Felder teilen, Karte mittig je Feld
     "rotate_cards": False, # Karten um 90° gedreht (quer) platzieren, z.B. 13x18 mit Rand
     "borderless": False,   # Randlos drucken (z.B. 13x18: 2x2 Karten)
@@ -41,6 +42,7 @@ DEFAULT_LAYOUT = {
 LIMITS = {
     "card_w": (20.0, 200.0), "card_h": (20.0, 280.0), "cols": (0, 10), "rows": (0, 10),
     "gap": (0.0, 20.0), "gap_y": (-1.0, 30.0), "bleed_limit": (-1.0, 10.0), "guide_offset": (0.0, 50.0),
+    "grid_shift_y": (-30.0, 30.0),
     "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
     "offset_y": (-30.0, 30.0), "min_margin": (0.0, 30.0), "cut_mark_len": (0.0, 50.0),
     "cut_mark_width": (0.05, 2.0), "cut_mark_gap": (0.0, 10.0), "synthetic_bleed": (0.0, 6.0),
@@ -106,14 +108,17 @@ def slots_per_page(layout: dict) -> int:
 SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "guides": "Hilfslinien"}
 
 # Werte, die der jeweilige Abstand-Modus im Layout setzt (überschreibt das Projekt-Layout).
-_NO_GUIDES = {"gap_y": -1.0, "bleed_limit": -1.0, "guide_lines": False}
+_NO_GUIDES = {"gap_y": -1.0, "bleed_limit": -1.0, "guide_lines": False, "grid_shift_y": 0.0}
 SPACING_LAYOUTS = {
     "seamless": {"gap": 0.0, "spread": False, **_NO_GUIDES},
     "max": {"gap": 0.0, "spread": True, **_NO_GUIDES},
-    # Hilfslinien: 0,4 mm Bleed rundum, 4 mm waagerecht / 15 mm senkrecht zwischen den Karten,
-    # gestrichelte Linie 11,2 mm über der Oberkante jeder Reihe außer der obersten.
-    "guides": {"gap": 4.0, "gap_y": 15.0, "spread": False, "bleed_limit": 0.4,
-               "guide_lines": True, "guide_offset": 11.2},
+    # Hilfslinien: 0,4 mm Bleed rundum, 4 mm waagerecht / 11,6 mm senkrecht zwischen den Karten,
+    # gestrichelte Linie 11,2 mm über der Oberkante jeder Reihe außer der obersten – also 0,4 mm
+    # unter der Karte darüber (genau an ihrer Bleed-Kante). A4: 3 × 3 Karten. Das Raster sitzt
+    # 0,4 mm über der Mitte (4,5 mm Rand oben, 5,3 mm unten), damit die Kartenkanten auf beiden
+    # Druckern im bedruckbaren Bereich liegen (Inkjet unten 5,0 mm, Laser 4,2 mm).
+    "guides": {"gap": 4.0, "gap_y": 11.6, "spread": False, "bleed_limit": 0.4,
+               "guide_lines": True, "guide_offset": 11.2, "grid_shift_y": -0.4},
 }
 
 
@@ -123,7 +128,7 @@ def apply_spacing(layout: dict | None, mode: str | None) -> dict:
     seamless: Karten stoßen aneinander. max: Blatt in Spalten × Zeilen gleich große Felder
     teilen, jede Karte mittig – gleich viel Platz rundum, wenn das Blatt gleichmäßig
     zerschnitten wird (A4 3×3: 7 / 11 mm zwischen den Karten, 3,5 / 5,5 mm zum Rand).
-    guides: 4 mm / 15 mm Abstand, 0,4 mm Bleed und gestrichelte Hilfslinien (A4: 3 × 2 Karten).
+    guides: 4 mm / 11,6 mm Abstand, 0,4 mm Bleed und gestrichelte Hilfslinien (A4: 3 × 3 Karten).
     """
     out = normalize_layout(layout)
     if mode not in SPACING_MODES:
@@ -148,7 +153,7 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
     grid_w = cols * cw + (cols - 1) * gap_x
     grid_h = rows * ch + (rows - 1) * gap_y
     x0 = (pw - grid_w) / 2 + layout["offset_x"]
-    y0 = (ph - grid_h) / 2 + layout["offset_y"]
+    y0 = (ph - grid_h) / 2 + layout["grid_shift_y"] + layout["offset_y"]
     outer = layout["outer_bleed"]
     inner_x, inner_y = gap_x / 2, gap_y / 2
     if layout["bleed_limit"] >= 0:

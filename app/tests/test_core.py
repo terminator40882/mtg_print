@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mtgprint import calibration, imaging, layout, pdfgen
+from mtgprint import calibration, config, imaging, layout, pdfgen
 
 
 def test_default_grid_is_3x3_with_8_cuts():
@@ -289,24 +289,23 @@ def test_max_spacing_divides_paper_into_equal_fields():
 def test_guides_spacing_bleed_gaps_and_guide_lines():
     """Hilfslinien: 0,4 mm Bleed, 4 mm waagerecht, Linie 11,2 mm über jeder Reihe außer der obersten."""
     g = layout.geometry(layout.apply_spacing({}, "guides"))
-    assert (g["gap_x"], g["gap_y"]) == (4.0, 15.0)
-    assert (g["cols"], g["rows"]) == (3, 2)  # 3 Reihen à 88 mm + 2 × 15 mm passen nicht mit Rand auf A4
+    assert (g["gap_x"], g["gap_y"]) == (4.0, 11.6)
+    assert (g["cols"], g["rows"]) == (3, 3)
     xs = sorted({s["x"] for s in g["slots"]})
     ys = sorted({s["y"] for s in g["slots"]})
-    assert xs == pytest.approx([6.5, 73.5, 140.5]) and ys == pytest.approx([53.0, 156.0])
+    assert xs == pytest.approx([6.5, 73.5, 140.5]) and ys == pytest.approx([4.5, 104.1, 203.7])
+    assert g["margins"]["t"] == pytest.approx(4.5) and g["margins"]["b"] == pytest.approx(5.3)
     assert g["outer_bleed"] == pytest.approx(0.4)
     for s in g["slots"]:
         assert s["bleed"] == {"l": 0.4, "r": 0.4, "t": 0.4, "b": 0.4}
-    assert g["guides_y"] == pytest.approx([156.0 - 11.2])
+    assert g["guides_y"] == pytest.approx([y - 11.2 for y in ys[1:]])
+    # Linie 0,4 mm unter der Karte darüber (= an deren Bleed-Kante)
+    assert [gy - (y + 88.0) for gy, y in zip(g["guides_y"], ys)] == pytest.approx([0.4, 0.4])
     assert g["printable"] and g["fits"]
+    assert layout.geometry(layout.apply_spacing({}, "guides"), config.LASER_MARGINS_MM)["printable"]
     # Projekt-Außenbleed bleibt erhalten und gilt wieder in den anderen Modi
     lay = layout.apply_spacing({"outer_bleed": 2.0}, "guides")
     assert lay["outer_bleed"] == 2.0
-    back = layout.apply_spacing(lay, "seamless")
-    g = layout.geometry(back)
+    g = layout.geometry(layout.apply_spacing(lay, "seamless"))
     assert g["outer_bleed"] == 2.0 and g["guides_y"] == [] and g["gap_y"] == 0.0
-    assert (g["cols"], g["rows"]) == (3, 3)
-    # mit festen 3 Zeilen: eine Linie über Reihe 2 und 3
-    g = layout.geometry(layout.apply_spacing({"rows": 3}, "guides"))
-    ys = sorted({s["y"] for s in g["slots"]})
-    assert g["guides_y"] == pytest.approx([y - 11.2 for y in ys[1:]])
+    assert g["grid"]["y"] == pytest.approx((297 - 264) / 2)

@@ -451,7 +451,7 @@ function layoutFormHTML(l, prefix) {
     ${num('cols', 'Spalten', 1, '', '')}
     ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
     <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
-    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Hilfslinien = 4 mm waagerecht / 15 mm senkrecht, nur 0,4 mm Bleed (auch außen), gestrichelte Linie 11,2 mm über jeder Reihe außer der obersten (A4: 3 × 2 Karten).</div>
+    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Hilfslinien = 4 mm waagerecht / 11,6 mm senkrecht, nur 0,4 mm Bleed (auch außen), gestrichelte Linie 11,2 mm über jeder Reihe außer der obersten – 0,4 mm unter der Karte darüber (A4: 3 × 3 Karten).</div>
     <h4>Bleed & Position</h4>
     ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
     ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
