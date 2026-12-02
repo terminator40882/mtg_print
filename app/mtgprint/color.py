@@ -15,6 +15,14 @@ Zusätzlich gibt es einen Kontrast für die Farbbestandteile (C, M, Y gemeinsam)
 und einen für Schwarz (K): eine S-Kurve um 50 %, ebenfalls mit festen Endpunkten.
 Reihenfolge je Bestandteil: erst Stärke, dann Kontrast.
 
+Danach zwei Tonwert-Regler auf das RGB-Bild (für Spezialpapier wie Holo-/Foilpapier,
+auf dem helle Töne im Glanz verschwinden):
+
+* **Tiefen** ``x' = x·(1 − t·(1−x)²)`` je Kanal: dunkle Bereiche werden dunkler, helle
+  bleiben fast unverändert (Weiß und Schwarz fix, immer monoton).
+* **Sättigung**: Abstand jeder Farbe zur Helligkeit (Luma Rec. 601) wird mit (1+s)
+  skaliert – kräftigere Farben, ohne das Bild insgesamt dunkler zu machen.
+
 Die Live-Vorschau im Browser (``static/color.js``) rechnet exakt dieselbe Formel.
 """
 from __future__ import annotations
@@ -31,14 +39,19 @@ MIN_PCT, MAX_PCT = -50, 100
 # Kontrast in Prozent: +100 = volle S-Kurve, −100 = maximal flach
 MIN_CONTRAST, MAX_CONTRAST = -100, 100
 PARAMS = {
+    # Tonwert: zuerst in der Oberfläche, für Holo-/Foilpapier am wichtigsten
+    "shadows": {"label": "Tiefen", "min": -50, "max": 100, "group": "tone"},
+    "saturation": {"label": "Sättigung", "min": -100, "max": 100, "group": "tone"},
     **{k: {"label": v, "min": MIN_PCT, "max": MAX_PCT, "group": "strength"} for k, v in CHANNELS.items()},
     **{k: {"label": v, "min": MIN_CONTRAST, "max": MAX_CONTRAST, "group": "contrast"} for k, v in CONTRASTS.items()},
 }
+GROUPS = {"tone": "Tiefen & Sättigung", "strength": "Stärke", "contrast": "Kontrast"}
 # Laserdrucker (nur Schwarz): nur diese Werte wirken
-MONO_PARAMS = ("black", "contrast_black")
+MONO_PARAMS = ("shadows", "black", "contrast_black")
 NEUTRAL = {k: 0 for k in PARAMS}
 SHORT = {"cyan": "C", "magenta": "M", "yellow": "Y", "black": "K",
-         "contrast_color": "Kontrast Farbe", "contrast_black": "Kontrast K"}
+         "contrast_color": "Kontrast Farbe", "contrast_black": "Kontrast K",
+         "shadows": "Tiefen", "saturation": "Sättigung"}
 CHUNK_ROWS = 256  # Bilder streifenweise rechnen (Speicher bei 1200 dpi)
 
 
@@ -92,6 +105,23 @@ def _contrast(v: np.ndarray, pct: int) -> np.ndarray:
     return v + c * (v * v * (3.0 - 2.0 * v) - v)
 
 
+def _shadows(x: np.ndarray, pct: int) -> np.ndarray:
+    """Tiefen: x·(1 − t·(1−x)²) auf RGB-Werte (1 = weiß). Steigung bei Weiß bleibt 1,
+    bei Schwarz 1 − t: Dunkles wird dunkler, Helles bleibt (nahezu) wie es ist."""
+    if not pct:
+        return x
+    t = pct / 100.0
+    d = 1.0 - x
+    return x * (1.0 - t * d * d)
+
+
+def _saturation(rgb: np.ndarray, pct: int) -> np.ndarray:
+    if not pct:
+        return rgb
+    luma = rgb[..., 0:1] * 0.299 + rgb[..., 1:2] * 0.587 + rgb[..., 2:3] * 0.114
+    return luma + (1.0 + pct / 100.0) * (rgb - luma)
+
+
 def apply_array(rgb: np.ndarray, adj: dict | None) -> np.ndarray:
     """Anpassung auf ein float-Array (..., 3) mit Werten 0..1 anwenden.
 
@@ -107,6 +137,8 @@ def apply_array(rgb: np.ndarray, adj: dict | None) -> np.ndarray:
         parts.append(_contrast(_strength(cmy[..., i:i + 1], n[ch]), n["contrast_color"]))
     k = _contrast(_strength(k, n["black"]), n["contrast_black"])
     out = (1.0 - np.concatenate(parts, axis=-1)) * (1.0 - k)
+    out = _shadows(out, n["shadows"])
+    out = _saturation(out, n["saturation"])
     return np.clip(out, 0.0, 1.0)
 
 

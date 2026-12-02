@@ -271,7 +271,7 @@ def page_size_for(paper: str, borderless: bool, sizes: list[dict] | None = None,
                   pid: str = DEFAULT) -> str | None:
     """Passende PPD-Seitengröße für Papier (z.B. 13x18 -> '5x7' bzw. '5x7.Borderless')."""
     sizes = sizes if sizes is not None else ppd_page_sizes(pid)
-    pw, ph = config.PAPER_SIZES_MM.get(paper, config.PAPER_SIZES_MM["A4"])
+    pw, ph = config.paper_mm(paper)
     cands = [sz for sz in sizes if abs(sz["w"] - pw) < 1.6 and abs(sz["h"] - ph) < 1.6]
     if not cands:
         return None
@@ -292,7 +292,7 @@ def paper_check(paper: str, pid: str = DEFAULT) -> dict:
         dims = ipp.pwg_size_mm(name)
         if dims:
             loaded.append({"name": name, "w": round(dims[0], 1), "h": round(dims[1], 1)})
-    pw, ph = config.PAPER_SIZES_MM.get(paper, config.PAPER_SIZES_MM["A4"])
+    pw, ph = config.paper_mm(paper)
     match = any(abs(m["w"] - pw) < 1.6 and abs(m["h"] - ph) < 1.6 for m in loaded)
     return {"loaded": loaded, "match": match, "known": bool(loaded)}
 

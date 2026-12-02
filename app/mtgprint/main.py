@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -78,9 +79,9 @@ def _print_opts(s: dict, pid: str) -> dict:
     return s["print"]["options_by_printer"].get(pid, {})
 
 
-def _color_adj(s: dict, pid: str) -> dict:
-    """Gespeicherte Farbanpassung (C/M/Y/K in %) des Druckers."""
-    return color.normalize(s["print"]["color_by_printer"].get(pid))
+def _color_adj(s: dict, pid: str, profile_id: str | None = None) -> dict:
+    """Werte eines Farbprofils des Druckers (ohne ID: das aktive)."""
+    return storage.color_profile(pid, profile_id, s)["values"]
 
 
 @app.get("/api/info")
@@ -512,6 +513,16 @@ def _slug(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", s).strip("_")[:50] or "proxies"
 
 
+def _unique(path: Path) -> Path:
+    """Dateiname, der noch nicht existiert (zwei Exporte in derselben Sekunde)."""
+    n = 2
+    out = path
+    while out.exists():
+        out = path.with_name(f"{path.stem}-{n}{path.suffix}")
+        n += 1
+    return out
+
+
 def _cleanup_exports(keep: int = 40):
     files = sorted(config.EXPORTS_DIR.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
     for f in files[keep:]:
@@ -529,12 +540,17 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     cards = storage.get_cards()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
-    out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
+    out = _unique(config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf")
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
-    # Farbanpassung des Druckers (abschaltbar mit "color_adjust": false)
-    adj = _color_adj(s, printer_id) if payload.get("color_adjust", True) else None
-    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi, color_adjust=adj)
+    # Farbprofil: "color_profile_id" oder das aktive des Druckers (aus mit "color_adjust": false)
+    cprof = storage.color_profile(printer_id, payload.get("color_profile_id"), s) \
+        if payload.get("color_adjust", True) else None
+    adj = cprof["values"] if cprof else None
+    neutral = color.is_neutral(adj)
+    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi, color_adjust=adj,
+                                      color_name="" if neutral else cprof["name"])
     result["color"] = color.describe(adj)
+    result["color_profile"] = "" if neutral else cprof["name"]
     _cleanup_exports()
     return out, result, p
 
@@ -660,8 +676,7 @@ def printer_status(project_id: str = "", paper: str = "", borderless: bool = Fal
         "paper_check": printer.paper_check(paper, pid) if st["configured"] else None,
         "page_sizes": printer.ppd_page_sizes(pid) if opts else [],
         "saved": saved,
-        "color": _color_adj(s, pid),
-        "color_params": _color_meta(pid),
+        **_color_state(s, pid),
         "raster_dpi": printer.raster_dpi(
             printer.effective_options(saved, pid=pid).get("cupsPrintQuality"), pid=pid) if opts else None,
     }
@@ -687,33 +702,222 @@ def _color_meta(pid: str) -> dict:
     return {k: color.PARAMS[k] for k in keys}
 
 
+def _color_state(s: dict, pid: str) -> dict:
+    """Farbprofile + aktive Werte des Druckers (für /api/printer und /api/printer/color)."""
+    active = storage.color_profile(pid, None, s)
+    return {
+        "color": active["values"],
+        "color_active": active["id"],
+        "color_profiles": storage.color_profiles(pid, s),
+        "color_params": _color_meta(pid),
+        "color_groups": color.GROUPS,
+        "color_test": s["color_test"].get(pid),
+    }
+
+
+def _check_values(new) -> dict:
+    if not isinstance(new, dict):
+        raise ValueError("color muss ein Objekt sein, z.B. {\"shadows\": 30}")
+    unknown = sorted(set(new) - set(color.PARAMS))
+    if unknown:
+        raise ValueError(f"Unbekannte Farbwerte: {', '.join(unknown)} (erlaubt: {', '.join(color.PARAMS)})")
+    return new
+
+
 @app.get("/api/printer/color")
 def printer_color_get(printer_id: str = Query("", alias="printer")):
     s = storage.get_settings()
     pid = _pid(printer_id, s)
-    adj = _color_adj(s, pid)
-    return {"printer": pid, "color": adj, "description": color.describe(adj),
-            "params": _color_meta(pid), "monochrome": printer.monochrome(pid)}
+    st = _color_state(s, pid)
+    return {"printer": pid, **st, "description": color.describe(st["color"]),
+            "params": st["color_params"], "monochrome": printer.monochrome(pid)}
 
 
 @app.post("/api/printer/color")
 def printer_color_set(payload: dict = Body(...)):
-    """Farbanpassung des Druckers speichern, z.B.
-    {"printer": "inkjet", "color": {"cyan": 10, "black": 20, "contrast_black": 15}}.
+    """Werte des AKTIVEN Farbprofils setzen, z.B. {"printer": "inkjet", "color": {"shadows": 40}}.
 
+    Ist "Original" aktiv, wird ein neues Profil „Eigene Einstellung“ angelegt und aktiviert.
     Fehlende Werte werden auf 0 gesetzt; mit "merge": true bleiben sie unverändert."""
     s = storage.get_settings()
     pid = _pid(payload.get("printer"), s)
-    new = payload.get("color") or {}
-    if not isinstance(new, dict):
-        raise ValueError("color muss ein Objekt sein, z.B. {\"cyan\": 10}")
-    unknown = sorted(set(new) - set(color.PARAMS))
-    if unknown:
-        raise ValueError(f"Unbekannte Farbwerte: {', '.join(unknown)} (erlaubt: {', '.join(color.PARAMS)})")
-    base = _color_adj(s, pid) if payload.get("merge") else {}
-    s["print"]["color_by_printer"][pid] = color.normalize({**base, **new})
+    new = _check_values(payload.get("color") or {})
+    active = storage.color_profile(pid, None, s)
+    base = active["values"] if payload.get("merge") else {}
+    values = color.normalize({**base, **new})
+    if active["id"] == storage.ORIGINAL_COLOR:
+        prof = {"id": uuid.uuid4().hex[:10], "name": "Eigene Einstellung", "printer": pid, "values": values}
+        s["color_profiles"].append(prof)
+        s["active_color_profile"][pid] = prof["id"]
+    else:
+        next(p for p in s["color_profiles"] if p["id"] == active["id"])["values"] = values
     storage.save_settings(s)
     return printer_color_get(pid)
+
+
+@app.post("/api/printer/color/profiles")
+def color_profile_create(payload: dict = Body(...)):
+    """Neues Farbprofil: {"printer": "inkjet", "name": "Holo-Papier", "color": {…}, "activate": true}."""
+    s = storage.get_settings()
+    pid = _pid(payload.get("printer"), s)
+    name = str(payload.get("name") or "").strip()[:60]
+    if not name:
+        raise ValueError("Bitte einen Namen für das Farbprofil angeben")
+    prof = {"id": uuid.uuid4().hex[:10], "name": name, "printer": pid,
+            "values": color.normalize(_check_values(payload.get("color") or {}))}
+    s["color_profiles"].append(prof)
+    if payload.get("activate", True):
+        s["active_color_profile"][pid] = prof["id"]
+    storage.save_settings(s)
+    return {**printer_color_get(pid), "profile": prof}
+
+
+def _own_color_profile(s: dict, prof_id: str) -> dict:
+    if prof_id == storage.ORIGINAL_COLOR:
+        raise ValueError("„Original“ ist fest eingebaut und kann nicht geändert werden – lege ein neues Profil an")
+    for p in s["color_profiles"]:
+        if p["id"] == prof_id:
+            return p
+    raise KeyError(f"Farbprofil {prof_id}")
+
+
+@app.put("/api/printer/color/profiles/{prof_id}")
+def color_profile_update(prof_id: str, payload: dict = Body(...)):
+    """Farbprofil ändern: {"name": "…"} und/oder {"color": {…}, "merge": true}."""
+    s = storage.get_settings()
+    prof = _own_color_profile(s, prof_id)
+    if "name" in payload:
+        name = str(payload.get("name") or "").strip()[:60]
+        if not name:
+            raise ValueError("Der Name darf nicht leer sein")
+        prof["name"] = name
+    if "color" in payload:
+        new = _check_values(payload.get("color") or {})
+        prof["values"] = color.normalize({**(prof["values"] if payload.get("merge") else {}), **new})
+    storage.save_settings(s)
+    return printer_color_get(prof["printer"])
+
+
+@app.delete("/api/printer/color/profiles/{prof_id}")
+def color_profile_delete(prof_id: str):
+    s = storage.get_settings()
+    prof = _own_color_profile(s, prof_id)
+    s["color_profiles"] = [p for p in s["color_profiles"] if p["id"] != prof_id]
+    storage.save_settings(s)  # aktives Profil fällt beim Laden auf "Original" zurück
+    return printer_color_get(prof["printer"])
+
+
+@app.post("/api/printer/color/active")
+def color_profile_activate(payload: dict = Body(...)):
+    """Aktives Farbprofil des Druckers wählen: {"printer": "inkjet", "profile_id": "…"}."""
+    s = storage.get_settings()
+    pid = _pid(payload.get("printer"), s)
+    prof = storage.color_profile(pid, payload.get("profile_id") or storage.ORIGINAL_COLOR, s)
+    s["active_color_profile"][pid] = prof["id"]
+    storage.save_settings(s)
+    return printer_color_get(pid)
+
+
+def _axis(spec: dict | None, default_param: str, default_center: int, default_step: int, params: dict) -> dict:
+    spec = spec or {}
+    param = spec.get("param") or default_param
+    if param not in params:
+        raise ValueError(f"Regler „{param}“ gibt es für diesen Drucker nicht")
+    try:
+        center = int(round(float(spec.get("center", default_center))))
+        step = abs(int(round(float(spec.get("step", default_step)))))
+    except (TypeError, ValueError):
+        raise ValueError("Mitte und Schritt müssen Zahlen sein")
+    lo, hi = params[param]["min"], params[param]["max"]
+    return {"param": param, "center": center, "step": step,
+            "values": [min(hi, max(lo, center + i * step)) for i in (-1, 0, 1)]}
+
+
+@app.post("/api/printer/color/test")
+def color_test_sheet(payload: dict = Body(default={})):
+    """Farb-Testblatt A6: Graukeil/Farbkeile + 3 × 3 Varianten einer Karte in Originalgröße.
+
+    {"printer": "inkjet", "card": "<id>", "crop": "text"|"art"|"center",
+     "base_profile_id": "…", "rows": {"param": "shadows", "center": 40, "step": 40},
+     "cols": {"param": "saturation", "center": 30, "step": 30},
+     "options": {"MediaType": "…", "cupsPrintQuality": "High"}, "title": "Runde 1 · Blatt 1",
+     "action": "pdf" | "print"}
+    Varianten-Codes: Zeilen A–C, Spalten 1–3 (z.B. "B2" = beide Mitte)."""
+    s = storage.get_settings()
+    pid = _pid(payload.get("printer"), s)
+    params = _color_meta(pid)
+    mono = printer.monochrome(pid)
+    rows = _axis(payload.get("rows"), "shadows", 40, 40, params)
+    cols = _axis(payload.get("cols"), "contrast_black" if mono else "saturation", 30, 30, params)
+    if rows["param"] == cols["param"]:
+        raise ValueError("Zeilen und Spalten brauchen zwei verschiedene Regler")
+    base = storage.color_profile(pid, payload.get("base_profile_id"), s)
+    variants, grid = {}, []
+    for ri, rv in enumerate(rows["values"]):
+        line = []
+        for ci, cv in enumerate(cols["values"]):
+            code = f"{'ABC'[ri]}{ci + 1}"
+            vals = color.normalize({**base["values"], rows["param"]: rv, cols["param"]: cv})
+            variants[code] = vals
+            line.append({"code": code, "values": vals, "row": rv, "col": cv})
+        grid.append(line)
+
+    action = payload.get("action", "pdf")
+    label = config.printer_cfg(pid)["label"]
+    popts = printer.ppd_options(pid)
+    opts: dict = {}
+    if action == "print":
+        if not printer.configured(pid):
+            raise RuntimeError(f"Drucker „{label}“ ist nicht konfiguriert")
+        opts = printer.effective_options(_print_opts(s, pid), "A6", False, pid=pid)
+        opts = printer.apply_overrides(opts, payload.get("options"), pid=pid)
+        if "PageSize" not in opts:
+            raise RuntimeError(f"Der Drucker „{label}“ meldet keine Seitengröße A6 (105 × 148 mm)")
+    else:
+        opts = printer.apply_overrides({}, payload.get("options"), pid=pid) if popts else dict(payload.get("options") or {})
+
+    def choice_label(key: str) -> str:
+        for o in popts:
+            if o["key"] == key:
+                return next((c["label"] for c in o["choices"] if c["value"] == opts.get(key)), opts.get(key, ""))
+        return str(opts.get(key, ""))
+
+    card_id = payload.get("card") or ""
+    source, card_name, card = None, "Farbtafel", None
+    if card_id:
+        cards = storage.get_cards()
+        if card_id not in cards:
+            raise KeyError(f"Karte {card_id}")
+        card = cards[card_id]
+        card_name = card.get("name") or card_id
+        path = config.CARDS_DIR / card["file"]
+        dpi = printer.raster_dpi(opts.get("cupsPrintQuality"), pid=pid) if popts else 600
+        source = imaging.prepare(path, card, max_dpi=dpi)
+    crop = payload.get("crop") if payload.get("crop") in pdfgen.TEST_CROPS else "text"
+    title = str(payload.get("title") or "").strip()[:60] or f"Farbtest {time.strftime('%d.%m.%Y %H:%M')}"
+    base_desc = color.describe(base["values"])
+    media = choice_label("MediaType") or "Druckerstandard"
+    quality = choice_label("cupsPrintQuality") or "Standard"
+    stamp = time.strftime("%d.%m.%Y %H:%M")
+    crop_txt = f" ({pdfgen.TEST_CROPS[crop]['label']})" if card else ""
+    info = [
+        f"{label} · Papiertyp: {media} · Qualität: {quality} · {stamp}",
+        f"Basis: {base['name']}" + (f" ({base_desc})" if base_desc else "") + f" · Karte: {card_name}{crop_txt}",
+    ]
+    out = _unique(config.EXPORTS_DIR / f"Farbtest_{_slug(title)}_{time.strftime('%Y%m%d-%H%M%S')}.pdf")
+    pdfgen.build_color_test_pdf(out, title, info, grid, rows["param"], cols["param"], source, crop)
+    _cleanup_exports()
+    s = storage.get_settings()
+    s["color_test"][pid] = {"title": title, "time": time.strftime("%Y-%m-%d %H:%M"), "rows": rows, "cols": cols,
+                            "base_profile_id": base["id"], "card": card_id, "crop": crop,
+                            "options": {k: v for k, v in opts.items() if k in ("MediaType", "cupsPrintQuality", "InputSlot")},
+                            "variants": variants}
+    storage.save_settings(s)
+    result = {"url": f"/api/exports/{out.name}", "file": out.name, "variants": variants, "title": title,
+              "options": opts, "printer": pid}
+    if action == "print":
+        result["job"] = printer.print_pdf(out, opts, 1, title=title, pid=pid)
+    return result
 
 
 def _preview_source(card_id: str, width: int) -> Image.Image:

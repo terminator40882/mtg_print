@@ -255,3 +255,10 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .color-stage { position: relative; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 .color-stage canvas { width: 100%; height: auto; display: block; max-height: 70vh; object-fit: contain; }
 .color-cmp-label { position: absolute; left: 12px; top: 12px; font-size: 11px; background: #000a; color: #fff; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+.color-prof-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.color-prof-row label { font-size: 13px; font-weight: 600; }
+.color-prof-row select { flex: 1 1 160px; min-width: 0; }
+.color-test-box { margin: 12px 0 4px; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13px; }
+.color-test-last { margin-top: 8px; line-height: 1.9; }
+.ct-axis { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.ct-axis input[type=number] { width: 70px; }

@@ -245,7 +245,7 @@ def _new_canvas(path: Path, geo: dict, title: str) -> rl_canvas.Canvas:
 
 def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | None = None,
                       pages: list[int] | None = None, max_dpi: float | None = None,
-                      color_adjust: dict | None = None) -> dict:
+                      color_adjust: dict | None = None, color_name: str = "") -> dict:
     """max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken.
     color_adjust: Farbanpassung des Druckers (C/M/Y/K verstärken), None = unverändert."""
     layout = normalize_layout(project.get("layout"))
@@ -275,7 +275,7 @@ def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | Non
         if profile and profile.get("id") != "default":
             label += f" · Kalibrierung: {profile.get('name', '')}"
         if not color.is_neutral(color_adjust):
-            label += f" · Farbe: {color.describe(color_adjust)}"
+            label += f" · Farbe: {color_name + ' – ' if color_name else ''}{color.describe(color_adjust)}"
         draw_label(pg, geo, layout, label)
         _end_page(c)
     if not indices:
@@ -458,4 +458,99 @@ def build_cut_test_pdf(out: Path, layout_data: dict | None, profile: dict | None
         label += f" · Kalibrierung: {profile.get('name', '')}"
     draw_label(pg, geo, layout, label)
     _end_page(c)
+    c.save()
+
+
+# ---------------------------------------------------------------------------
+# Farb-Testblatt (A6, Reiter Drucker)
+# ---------------------------------------------------------------------------
+# Ausschnitt der Karte in Originalgröße: senkrechte Mitte als Anteil der Kartenhöhe,
+# waagerecht linksbündig ab x0 mm (Textfeld: Zeilenanfänge lesbar) oder mittig (None)
+TEST_CROPS = {
+    "text": {"label": "Textfeld", "cy": 0.72, "x0": 2.5},
+    "art": {"label": "Artwork", "cy": 0.33, "x0": None},
+    "center": {"label": "Mitte", "cy": 0.5, "x0": None},
+}
+# Keile: Name, RGB bei voller Deckung (0 = Tinte, 1 = Papier)
+TEST_WEDGES = [("K", (0, 0, 0)), ("C", (0, 1, 1)), ("M", (1, 0, 1)), ("Y", (1, 1, 0)),
+               ("R", (1, 0, 0)), ("G", (0, 1, 0)), ("B", (0, 0, 1))]
+TEST_STEPS = 11  # 0, 10, … 100 %
+
+
+def _crop_card(source, crop: str, w_mm: float, h_mm: float,
+               card_w: float = config.DEFAULT_CARD_W_MM, card_h: float = config.DEFAULT_CARD_H_MM):
+    """Ausschnitt w_mm × h_mm (Originalgröße) aus einem aufbereiteten Kartenbild."""
+    im = source.image.convert("RGB")
+    W, H = im.size
+    sx, sy = W * (1 - 2 * source.fx) / card_w, H * (1 - 2 * source.fy) / card_h  # px pro mm
+    spec = TEST_CROPS[crop]
+    cy = card_h * spec["cy"]
+    x0 = spec["x0"] if spec["x0"] is not None else card_w / 2 - w_mm / 2
+    x0 = min(max(x0, 0.0), card_w - w_mm)
+    y0 = min(max(cy - h_mm / 2, 0.0), card_h - h_mm)
+    left, top = source.fx * W + x0 * sx, source.fy * H + y0 * sy
+    return im.crop((round(left), round(top), round(left + w_mm * sx), round(top + h_mm * sy)))
+
+
+def build_color_test_pdf(out: Path, title: str, info: list[str], grid: list[list[dict]],
+                         row_param: str, col_param: str, source=None, crop: str = "text") -> None:
+    """A6-Testblatt: Kopf, Keile ohne Anpassung, 3 × 3 Varianten (Zeilen A–C, Spalten 1–3).
+
+    Alles bleibt innerhalb des bedruckbaren Bereichs (Inkjet mit Rand: unten 5 mm)."""
+    pw, ph = config.TEST_PAPER_SIZES_MM["A6"]
+    c = rl_canvas.Canvas(str(out), pagesize=(pw * PT, ph * PT))
+    c.setTitle(title)
+    c.setAuthor("MTG Print Studio")
+    c.setCreator("MTG Print Studio")
+    pg = Page(c, ph)
+    ml, top, cw = 6.0, 6.0, pw - 12.0
+
+    pg.text(ml, top + 2.6, title, 7, font="Helvetica-Bold", max_w=cw)
+    for i, line in enumerate(info):
+        pg.text(ml, top + 5.6 + i * 2.6, line, 4.6, "#333333", max_w=cw)
+
+    # Keile ohne Anpassung: wo verschwinden helle Stufen, wo laufen dunkle zu?
+    y0, lab_w, row_h = 19.0, 5.0, 2.6
+    step_w = (cw - lab_w) / TEST_STEPS
+    for i in range(TEST_STEPS):
+        pg.text(ml + lab_w + (i + 0.5) * step_w, y0 - 0.6, f"{i * 10}", 3.6, "#444444", align="center")
+    for r, (name, full) in enumerate(TEST_WEDGES):
+        y = y0 + r * row_h
+        pg.text(ml + 1.2, y + row_h - 0.7, name, 4.2, "#222222", font="Helvetica-Bold")
+        for i in range(TEST_STEPS):
+            t = i / (TEST_STEPS - 1)  # Deckung 0..1
+            rgb = [1 - t * (1 - v) for v in full]
+            pg.rect(ml + lab_w + i * step_w, y, step_w + 0.02, row_h + 0.02, fill=Color(*rgb))
+    wedge_end = y0 + len(TEST_WEDGES) * row_h
+    pg.rect(ml + lab_w, y0, cw - lab_w, wedge_end - y0, stroke="#9a9a9a", width=0.1)
+    pg.text(ml, wedge_end + 2.2, "Keile ohne Anpassung (Deckung in %) – wo verschwinden helle Stufen, wo laufen dunkle zu?",
+            3.7, "#444444", max_w=cw)
+
+    # 3 × 3 Varianten
+    gap, label_h = 2.0, 3.4
+    m_top, m_bottom = wedge_end + 4.0, ph - 8.6   # unten 5 mm nicht bedruckbar + Fußzeile
+    cell_w = (cw - 2 * gap) / 3
+    pitch = (m_bottom - m_top) / 3
+    img_h = pitch - label_h
+    if source is not None:
+        base_img = _crop_card(source, crop, cell_w, img_h)
+    else:
+        base_img = color.test_chart(round(cell_w / 25.4 * 300), round(img_h / 25.4 * 300))
+    short = color.SHORT
+    for ri, line in enumerate(grid):
+        for ci, cell in enumerate(line):
+            x = ml + ci * (cell_w + gap)
+            y = m_top + ri * pitch
+            img = color.apply(base_img, cell["values"])
+            buf = io.BytesIO()
+            img.save(buf, "PNG", compress_level=3)
+            buf.seek(0)
+            c.drawImage(ImageReader(buf), pg.X(x), pg.Y(y + img_h), cell_w * PT, img_h * PT)
+            pg.text(x, y + img_h + 2.4, cell["code"], 5.2, font="Helvetica-Bold")
+            pg.text(x + 4.2, y + img_h + 2.3,
+                    f"{short[row_param]} {cell['row']:+d} · {short[col_param]} {cell['col']:+d}",
+                    3.7, "#333333", max_w=cell_w - 4.4)
+    pg.text(ml, ph - 6.2, "Beste Variante (z.B. B2) in der App unter Drucker → Farbanpassung → „Testergebnis übernehmen“.",
+            3.6, "#555555", max_w=cw)
+    c.showPage()
     c.save()

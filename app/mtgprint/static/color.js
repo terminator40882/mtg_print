@@ -3,6 +3,7 @@
 //
 // RGB -> einfaches CMYK (K = 1 - max(R,G,B), C/M/Y = Anteil am Rest), je Bestandteil
 // erst Stärke v(1+s)/(1+sv), dann Kontrast v + c(3v²-2v³ - v), zurück nach RGB.
+// Danach Tiefen x(1 - t(1-x)²) je RGB-Kanal und Sättigung (Abstand zur Luma × (1+s)).
 (function (root) {
   'use strict';
 
@@ -18,6 +19,13 @@
     return v + c * (v * v * (3 - 2 * v) - v);
   }
 
+  function shadows(x, pct) {
+    if (!pct) return x;
+    const t = pct / 100;
+    const d = 1 - x;
+    return x * (1 - t * d * d);
+  }
+
   // Einen Pixel (0..1) umrechnen -> [r, g, b] (0..1)
   function pixel(r, g, b, a) {
     const mx = Math.max(r, g, b);
@@ -29,7 +37,14 @@
     y = contrast(strength(y, a.yellow), a.contrast_color);
     k = contrast(strength(k, a.black), a.contrast_black);
     const w = 1 - k;
-    return [(1 - c) * w, (1 - m) * w, (1 - y) * w];
+    let r2 = (1 - c) * w; let g2 = (1 - m) * w; let b2 = (1 - y) * w;
+    if (a.shadows) { r2 = shadows(r2, a.shadows); g2 = shadows(g2, a.shadows); b2 = shadows(b2, a.shadows); }
+    if (a.saturation) {
+      const l = r2 * 0.299 + g2 * 0.587 + b2 * 0.114;
+      const f = 1 + a.saturation / 100;
+      r2 = l + f * (r2 - l); g2 = l + f * (g2 - l); b2 = l + f * (b2 - l);
+    }
+    return [r2, g2, b2];
   }
 
   // Pixelpuffer (RGBA, Uint8) aus src in dst umrechnen. gray: wie ein Schwarzweiß-Drucker
@@ -38,8 +53,9 @@
     const a = {
       cyan: +adj.cyan || 0, magenta: +adj.magenta || 0, yellow: +adj.yellow || 0, black: +adj.black || 0,
       contrast_color: +adj.contrast_color || 0, contrast_black: +adj.contrast_black || 0,
+      shadows: +adj.shadows || 0, saturation: +adj.saturation || 0,
     };
-    const neutral = !(a.cyan || a.magenta || a.yellow || a.black || a.contrast_color || a.contrast_black);
+    const neutral = !Object.values(a).some(Boolean);
     // Cache je Eingangsfarbe: Kartenbilder haben viele gleiche Pixel
     const cache = new Map();
     for (let i = 0; i < src.length; i += 4) {
@@ -71,7 +87,7 @@
     return f % 2 === 0 ? f : f + 1;
   }
 
-  const api = { strength, contrast, pixel, applyImageData, clamp8 };
+  const api = { strength, contrast, shadows, pixel, applyImageData, clamp8 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ColorAdjust = api;
 }(typeof window !== 'undefined' ? window : this));
