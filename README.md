@@ -93,6 +93,73 @@ Hinweis: Bei „Maximaler Abstand“ liegen die Karten auf A4 seitlich nur 3,5 m
 Der Inkjet schafft das (3,4 mm), beim Laserdrucker (≈ 4,2 mm Rand) warnt der Editor, dass die
 Karten in den nicht bedruckbaren Rand reichen.
 
+## Farbprofile pro Drucker
+
+Unter *Drucker → Farbprofile* (linke Spalte, unter Tinte/Toner) legst du je Drucker beliebig viele
+**Farbprofile** an, z.B. „Glossy“ und „Holo-Papier“, und wählst das **aktive Profil**. Es gilt für alle
+Drucke auf diesem Drucker; im Druckdialog lässt sich pro Auftrag ein anderes Profil wählen.
+„Original“ (keine Anpassung) ist fest eingebaut. Gespeichert in `settings.json`
+(`color_profiles`, `active_color_profile`, auch im Konfig-Export).
+
+Regler je Profil:
+
+| Gruppe | Regler | Wirkung |
+|---|---|---|
+| Tiefen & Sättigung | **Tiefen** (−50 … +100 %) | nur Dunkles wird dunkler, Helles bleibt fast unverändert – z.B. Text auf Holo-/Foilpapier |
+| | **Sättigung** (−100 … +100 %) | kräftigere Farben, ohne das Bild dunkler zu machen |
+| Stärke | Cyan, Magenta, Gelb, Schwarz (−50 … +100 %) | einzelne Farbbestandteile, wirkt vor allem auf helle/mittlere Töne |
+| Kontrast | Kontrast Farbe, Kontrast Schwarz (−100 … +100 %) | S-Kurve um 50 %: Helles heller, Dunkles dunkler |
+
+Papierweiß und volles Schwarz bleiben immer unverändert. Die Anpassung wird beim Drucken auf die
+Kartenbilder angewendet – der Drucker bekommt ein normales Farbbild (treiberlose IPP-Drucker bieten
+keine Optionen für Tintenmenge/Intensität). Beim **Laserdrucker** (nur Schwarz) gibt es nur Tiefen,
+Schwarz und Kontrast Schwarz.
+
+**Live-Vorschau:** aktualisiert sich schon während des Ziehens, pixelgenau wie der Druck (gleiches
+Ausgangsbild, gleiche Formel in `static/color.js`, per Test abgesichert). Farbtafel oder Karte des
+Projekts, *Vorher (halten)* zeigt das Original, Doppelklick auf einen Regler setzt ihn auf 0.
+
+### Testblatt A6 (z.B. für Holo-/Foilpapier)
+
+*Testblatt erstellen…* druckt ein A6-Blatt (105 × 148 mm, mit Rand) – A6 gibt es **nur hier**, nicht
+als Papier im Kartenlayout. Darauf:
+
+- **Keile ohne Anpassung** für K, C, M, Y, R, G, B in 10-%-Stufen: wo verschwinden helle Töne auf dem
+  Papier, wo laufen dunkle zu?
+- **3 × 3 Varianten** eines Kartenausschnitts in **Originalgröße** (Textfeld, Artwork oder Mitte).
+  Zwei Regler werden variiert (Standard: Zeilen A–C = Tiefen 0/40/80, Spalten 1–3 = Sättigung 0/30/60),
+  alle anderen kommen aus dem gewählten Basisprofil. Jede Variante trägt einen Code wie „B2“.
+- Kopfzeile mit Bezeichnung, Papiertyp, Qualität und Basisprofil.
+
+Pro Blatt wählbar sind außerdem **Papiertyp und Qualität** des Druckers. Der Papiertyp bestimmt, wie
+viel Tinte der Drucker aufträgt – der einzige echte „mehr Tinte“-Hebel ohne Canon-Treiber.
+
+So holst du aus 4 A6-Blättern das Meiste heraus:
+
+1. Blatt 1 grob drucken, besten Code notieren.
+2. Im Dialog *Verfeinern um Variante* den Code eingeben: Mitte = Gewinner, Schritt halbiert → Blatt 2.
+3. Auf Blatt 3/4 z.B. einen anderen Papiertyp gegen den bisherigen Gewinner testen.
+4. *Testergebnis übernehmen* (Code eingeben) setzt die Regler, dann *Profil speichern* bzw.
+   *Als neues Profil…*.
+
+### API
+
+```bash
+curl -X POST http://localhost:8087/api/printer/color/profiles -H 'Content-Type: application/json' \
+     -d '{"printer": "inkjet", "name": "Holo-Papier", "color": {"shadows": 40, "saturation": 30}}'
+```
+
+- `GET /api/printer/color?printer=inkjet` – Profile, aktives Profil, Regler-Definitionen, letzter Test
+- `POST /api/printer/color/profiles`, `PUT|DELETE /api/printer/color/profiles/<id>` (`name`, `color`, `merge`)
+- `POST /api/printer/color/active` `{"printer": "inkjet", "profile_id": "<id>"}`
+- `POST /api/printer/color` – Werte des aktiven Profils setzen (bei „Original“ entsteht ein neues Profil)
+- `POST /api/printer/color/test` – Testblatt (`card`, `crop`, `base_profile_id`, `rows`/`cols` mit
+  `param`/`center`/`step`, `options`, `title`, `action`: `pdf`|`print`)
+- `GET /api/printer/color/source` / `GET /api/printer/color/preview` – Vorschaubilder
+- Projekt-PDF/Druck: `"color_profile_id": "<id>"` wählt ein Profil, `"color_adjust": false` schaltet ab
+
+Werte: `shadows`, `saturation`, `cyan`, `magenta`, `yellow`, `black`, `contrast_color`, `contrast_black`.
+
 ## Konfiguration exportieren / als Standard hinterlegen
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte

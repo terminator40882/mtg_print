@@ -10,7 +10,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-from . import calibration, config
+from . import calibration, color, config
 from .layout import DEFAULT_LAYOUT, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
@@ -20,6 +20,9 @@ _lock = threading.RLock()
 # settings.json hat immer Vorrang.
 DEFAULTS_FILE = Path(__file__).parent / "defaults.json"
 
+
+# Eingebautes Farbprofil "Original" (keine Anpassung) – gibt es für jeden Drucker, nicht löschbar
+ORIGINAL_COLOR = "original"
 
 BUILTIN_SETTINGS = {
     "default_layout": DEFAULT_LAYOUT,
@@ -35,11 +38,18 @@ BUILTIN_SETTINGS = {
         # CUPS/PPD-Optionen je Drucker, z.B. {"inkjet": {"MediaType": "PhotographicGlossy"}}
         "options_by_printer": {pid: {} for pid in config.PRINTERS},
         "use_calibration": True,
+        "color_in_pdf": True,   # PDF-Downloads ebenfalls mit der Farbanpassung des Druckers
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
     "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (schmal), global
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
+    # Farbprofile (Farbanpassung) je Drucker, z.B.
+    # {"id": "c1a2…", "name": "Holo-Papier", "printer": "inkjet", "values": {"shadows": 40, …}}
+    "color_profiles": [],
+    "active_color_profile": {pid: ORIGINAL_COLOR for pid in config.PRINTERS},
+    # Letztes Farb-Testblatt je Drucker (Varianten-Codes -> Werte, zum Übernehmen)
+    "color_test": {},
     "ui": {},                   # Browser-Einstellungen (Zoom, Schnittlinien, Bleed) als Rückfallwert
     "last_project": None,
 }
@@ -86,6 +96,17 @@ def _migrate(s: dict) -> dict:
         s["spacing"] = "max" if s["spacing"].get("active") == "b" else "seamless"
     if s.get("spacing") == "guides":  # früherer Name des Modus "Schmal" (mit Hilfslinien)
         s["spacing"] = "narrow"
+    cbp = pr.pop("color_by_printer", None)  # früher: eine Farbanpassung je Drucker -> Profil "Standard"
+    if isinstance(cbp, dict):
+        profs = s.setdefault("color_profiles", [])
+        active = s.setdefault("active_color_profile", {})
+        for pid, vals in cbp.items():
+            if pid in config.PRINTERS and not color.is_neutral(vals):
+                pid_prof = f"{pid}-standard"
+                if not any(p.get("id") == pid_prof for p in profs):
+                    profs.append({"id": pid_prof, "name": "Standard", "printer": pid,
+                                  "values": color.normalize(vals)})
+                active.setdefault(pid, pid_prof)
     return s
 
 
@@ -96,6 +117,21 @@ def _sanitize(s: dict) -> dict:
         s["spacing"] = "seamless"
     ids = {p["id"] for p in s["profiles"]}
     obp = s["print"].setdefault("options_by_printer", {})
+    # Farbprofile: gültiger Drucker, eindeutige ID, Werte normalisiert
+    cps, seen = [], {ORIGINAL_COLOR}
+    for p in s.get("color_profiles") if isinstance(s.get("color_profiles"), list) else []:
+        if not isinstance(p, dict) or p.get("printer") not in config.PRINTERS or p.get("id") in seen:
+            continue
+        seen.add(p["id"])
+        cps.append({"id": str(p["id"]), "name": str(p.get("name") or "Profil")[:60], "printer": p["printer"],
+                    "values": color.normalize(p.get("values"))})
+    s["color_profiles"] = cps
+    acp = s.get("active_color_profile") if isinstance(s.get("active_color_profile"), dict) else {}
+    s["active_color_profile"] = {
+        pid: acp.get(pid) if any(p["id"] == acp.get(pid) and p["printer"] == pid for p in cps) else ORIGINAL_COLOR
+        for pid in config.PRINTERS}
+    if not isinstance(s.get("color_test"), dict):
+        s["color_test"] = {}
     ap = s["active_profile"] if isinstance(s.get("active_profile"), dict) else {}
     for pid in config.PRINTERS:
         obp.setdefault(pid, {})
@@ -197,6 +233,31 @@ def get_profile(profile_id: str | None, printer: str | None = None) -> dict | No
         if p["id"] == pid:
             return p
     return s["profiles"][0]
+
+
+def original_color_profile(printer: str) -> dict:
+    return {"id": ORIGINAL_COLOR, "name": "Original (keine Anpassung)", "printer": printer,
+            "values": dict(color.NEUTRAL), "builtin": True}
+
+
+def color_profiles(printer: str, s: dict | None = None) -> list[dict]:
+    """Farbprofile des Druckers, "Original" zuerst."""
+    s = s or get_settings()
+    pid = config.printer_id(printer)
+    return [original_color_profile(pid)] + [p for p in s["color_profiles"] if p["printer"] == pid]
+
+
+def color_profile(printer: str, profile_id: str | None = None, s: dict | None = None) -> dict:
+    """Farbprofil per ID (nur Profile dieses Druckers); ohne ID das aktive."""
+    s = s or get_settings()
+    pid = config.printer_id(printer)
+    want = profile_id or s["active_color_profile"].get(pid, ORIGINAL_COLOR)
+    for p in color_profiles(pid, s):
+        if p["id"] == want:
+            return p
+    if profile_id:
+        raise KeyError(f"Farbprofil „{profile_id}“ gibt es für diesen Drucker nicht")
+    return original_color_profile(pid)
 
 
 # ---------------------------------------------------------------------------

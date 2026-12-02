@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
-from . import config
+from . import color, config
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # große MPC-Scans (1200 DPI) zulassen
 
@@ -532,8 +532,11 @@ def _pad(im: Image.Image, px_x: int, px_y: int, mode: str) -> Image.Image:
 def prepare(path: Path, card: dict, max_dpi: float | None = None,
             synthetic_bleed_mm: float = config.SYNTHETIC_BLEED_MM,
             card_w_mm: float = config.DEFAULT_CARD_W_MM,
-            card_h_mm: float = config.DEFAULT_CARD_H_MM) -> Prepared:
-    """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed."""
+            card_h_mm: float = config.DEFAULT_CARD_H_MM,
+            color_adjust: dict | None = None) -> Prepared:
+    """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed.
+
+    color_adjust: Farbanpassung des Druckers (siehe ``color``), None = unverändert."""
     im = open_image(path)
     wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
     rotation = int(card.get("rotation", 0)) % 360
@@ -585,6 +588,7 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
             nw, nh = im.size
             wm_box = ((wm_box[0] * w + pad_x) / nw, (wm_box[1] * h + pad_y) / nh,
                       (wm_box[2] * w + pad_x) / nw, (wm_box[3] * h + pad_y) / nh)
+    im = color.apply(im, color_adjust)
     return Prepared(im, fx, fy, synthetic, wm_box)
 
 
@@ -660,19 +664,22 @@ def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float
 
 
 def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
-              synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float) -> tuple[Path | bytes, float, float]:
+              synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float,
+              color_adjust: dict | None = None) -> tuple[Path | bytes, float, float]:
     """Liefert (Datei oder Bilddaten, fx, fy) für die PDF – mit Festplatten-Cache.
 
     Bevorzugt einen Dateipfad: reportlab erkennt Duplikate dann am Pfad statt jedes
     Bild bei jedem Einsatz komplett zu dekodieren und zu hashen."""
-    pt = _passthrough(path, card, max_dpi, card_w_mm, card_h_mm)
+    adjust = not color.is_neutral(color_adjust)
+    pt = None if adjust else _passthrough(path, card, max_dpi, card_w_mm, card_h_mm)
     if pt:
         return pt
     st = path.stat()
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
                           card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"),
-                          card.get("watermark", "auto"), 7])
+                          card.get("watermark", "auto"), 7]
+                         + ([list(color.key(color_adjust))] if adjust else []))
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"
@@ -683,7 +690,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     except (OSError, ValueError, KeyError):
         pass
     p = prepare(path, card, max_dpi=max_dpi, synthetic_bleed_mm=synthetic_bleed_mm,
-                card_w_mm=card_w_mm, card_h_mm=card_h_mm)
+                card_w_mm=card_w_mm, card_h_mm=card_h_mm, color_adjust=color_adjust)
     data = encode_for_pdf(p, quality).getvalue()
     try:
         config.CACHE_DIR.mkdir(parents=True, exist_ok=True)

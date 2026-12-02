@@ -957,14 +957,14 @@ function profileOptions(selected) {
 
 async function exportPdf(download) {
   await flushSave();
-  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter() }));
+  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, color_adjust: S.settings.print.color_in_pdf !== false, printer: curPrinter() }));
   if (!r) return;
   if (r.missing.length) toast(`${r.missing.length} Bild(er) fehlen`, 'bad');
   if (download) {
     const a = document.createElement('a');
     a.href = `${r.url}?download=1`; a.download = r.file; document.body.appendChild(a); a.click(); a.remove();
   } else window.open(r.url, '_blank');
-  toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}`, 'ok');
+  toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}${r.color_profile ? ` · Farbprofil ${r.color_profile}` : ''}`, 'ok');
 }
 
 async function openPrintDialog() {
@@ -1012,6 +1012,7 @@ async function openPrintDialog() {
       <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
       ${optSel('MediaType')}${optSel('cupsPrintQuality')}${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
       ${pr.monochrome ? '<div class="alert info">Laserdrucker: Druck <b>nur in Schwarz/Graustufen</b> – es wird kein Farbtoner verwendet.</div>' : ''}
+      ${(pr.color_profiles || []).length > 1 ? `<label>Farbprofil</label><select id="pr-color">${pr.color_profiles.map((cp) => `<option value="${esc(cp.id)}" ${cp.id === pr.color_active ? 'selected' : ''}>${esc(cp.name)}${colorDesc(cp.values) ? ` (${esc(colorDesc(cp.values))})` : ''}</option>`).join('')}</select>` : ''}
       <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
       <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
     </div>`;
@@ -1027,7 +1028,7 @@ async function openPrintDialog() {
           if ($('#pr-remember', bg).checked) await api('POST', '/api/printer/options', { options: p.options, printer: curPrinter() });
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
-          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
+          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten${r.color_profile ? `, Farbprofil ${r.color_profile}` : ''})`, 'ok', 7000);
           refreshPrinterPill();
           return true;
         },
@@ -1040,7 +1041,8 @@ async function openPrintDialog() {
     const options = {};
     $$('[data-opt]', bg).forEach((s) => { if (s.value) options[s.dataset.opt] = s.value; });
     const prof = $('#pr-profile', bg).value;
-    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options, printer: curPrinter() };
+    const col = $('#pr-color', bg);
+    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options, printer: curPrinter(), color_profile_id: col ? col.value : undefined };
   }
 }
 
@@ -1081,6 +1083,7 @@ async function renderPrinter() {
     return `<div class="ink"><span>${esc(m.name)}</span><div class="bar"><div style="width:${lvl ?? 0}%;background:#${esc(col)}"></div></div><span>${lvl == null ? '?' : `${lvl}%`}</span></div>`;
   }).join('') : '<div class="muted">Keine Daten (Drucker nicht erreichbar?)</div>'}
     ${pr.kind === 'inkjet' ? '<div class="hint">Bei MegaTank-Druckern schätzt der Drucker den Füllstand – nachfüllen nach Sichtprüfung.</div>' : ''}`;
+  renderColor(pr);
 
   if (!pr.options.length) {
     $('#printer-options').innerHTML = '<h2>Druckoptionen</h2><div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div>';
@@ -1096,6 +1099,313 @@ async function renderPrinter() {
       <div class="hint" style="margin-top:10px">Vom Drucker gemeldete Papiertypen (IPP): ${a ? esc(a.media_types.join(', ')) : '–'}</div>`;
   }
   renderJobs();
+}
+
+// ------------------------------------------------------------------ Farbanpassung (pro Drucker)
+// Farbprofile je Drucker. Live-Vorschau: das Ausgangsbild kommt unverändert vom Server (gleiche
+// Aufbereitung wie beim Druck), die Anpassung rechnet static/color.js – exakt dieselbe Formel.
+const COLOR_SHORT = { cyan: 'C', magenta: 'M', yellow: 'Y', black: 'K', contrast_color: 'Kontrast Farbe', contrast_black: 'Kontrast K', shadows: 'Tiefen', saturation: 'Sättigung' };
+const COLOR_SWATCH = {
+  cyan: '#00a6d6', magenta: '#d6007e', yellow: '#f2d100', black: '#222',
+  contrast_color: 'linear-gradient(135deg,#00a6d6,#d6007e,#f2d100)', contrast_black: 'linear-gradient(135deg,#fff,#222)',
+  shadows: 'linear-gradient(90deg,#000,#777 60%,#fff)', saturation: 'linear-gradient(90deg,#999,#e33,#3b3,#33e)',
+};
+const COLOR_CROPS = { text: 'Textfeld (Lesbarkeit)', art: 'Artwork', center: 'Kartenmitte' };
+const CP = { src: null, key: '', frame: 0, original: false, loading: 0 };
+
+function colorDesc(c) {
+  return Object.entries(c || {}).filter(([, v]) => v).map(([k, v]) => `${COLOR_SHORT[k] || k} ${v > 0 ? '+' : ''}${v} %`).join(', ');
+}
+
+function colorActive() {
+  const pr = S.printer || {};
+  return (pr.color_profiles || []).find((p) => p.id === pr.color_active) || { id: 'original', name: 'Original', values: {} };
+}
+
+// Antwort von /api/printer/color in den Druckerzustand übernehmen
+function applyColorState(r) {
+  if (!r || !S.printer) return;
+  ['color', 'color_active', 'color_profiles', 'color_params', 'color_groups', 'color_test'].forEach((k) => { if (k in r) S.printer[k] = r[k]; });
+}
+
+function readColorForm() {
+  const c = { ...((S.printer && S.printer.color) || {}) };
+  $$('#printer-color [data-color]').forEach((el) => { c[el.dataset.color] = Number(el.value) || 0; });
+  return c;
+}
+
+function colorDirty() {
+  const c = readColorForm();
+  const saved = (S.printer && S.printer.color) || {};
+  return Object.keys(c).some((k) => (saved[k] || 0) !== (c[k] || 0));
+}
+
+function updateColorUi() {
+  const box = $('#printer-color');
+  if (!box || !$('#color-dirty', box)) return;
+  const c = readColorForm();
+  $$('[data-color-val]', box).forEach((el) => { const v = c[el.dataset.colorVal] || 0; el.textContent = `${v > 0 ? '+' : ''}${v} %`; });
+  const dirty = colorDirty();
+  const badge = $('#color-dirty', box);
+  badge.textContent = dirty ? 'nicht gespeichert' : 'gespeichert';
+  badge.className = `badge ${dirty ? 'warn' : 'ok'}`;
+  scheduleColorDraw();
+}
+
+function scheduleColorDraw() {
+  if (CP.frame) return;
+  CP.frame = requestAnimationFrame(() => { CP.frame = 0; drawColorPreview(); });
+}
+
+function drawColorPreview() {
+  const cv = $('#color-canvas');
+  if (!cv || !CP.src) return;
+  const { width, height, data } = CP.src;
+  if (cv.width !== width || cv.height !== height) { cv.width = width; cv.height = height; }
+  const ctx = cv.getContext('2d');
+  const out = ctx.createImageData(width, height);
+  const adj = CP.original ? {} : readColorForm();
+  window.ColorAdjust.applyImageData(data, out.data, adj, !!(S.printer && S.printer.monochrome));
+  ctx.putImageData(out, 0, 0);
+  $('#color-cmp-label').textContent = CP.original ? 'Original (ohne Anpassung)' : 'Mit Anpassung';
+}
+
+// Ausgangsbild in Bildschirmauflösung laden (Breite × devicePixelRatio, damit es scharf ist)
+function loadColorSource() {
+  const cv = $('#color-canvas');
+  if (!cv) return;
+  const card = $('#color-src').value;
+  const width = Math.min(1600, Math.max(240, Math.round(cv.parentElement.clientWidth * (window.devicePixelRatio || 1))));
+  const key = `${card}|${width}`;
+  if (key === CP.key && CP.src) { scheduleColorDraw(); return; }
+  CP.key = key;
+  const token = ++CP.loading;
+  $('#color-cmp-label').textContent = 'lädt…';
+  const img = new Image();
+  img.onload = () => {
+    if (token !== CP.loading) return;
+    const off = document.createElement('canvas');
+    off.width = img.naturalWidth; off.height = img.naturalHeight;
+    const octx = off.getContext('2d', { willReadFrequently: true });
+    octx.drawImage(img, 0, 0);
+    CP.src = octx.getImageData(0, 0, off.width, off.height);
+    drawColorPreview();
+  };
+  img.onerror = () => { if (token === CP.loading) $('#color-cmp-label').textContent = 'Vorschau konnte nicht geladen werden'; };
+  img.src = `/api/printer/color/source?width=${width}${card ? `&card=${encodeURIComponent(card)}` : ''}`;
+}
+
+function colorSlider(pr, k) {
+  const p = pr.color_params[k];
+  return `<label for="col-${k}" title="Doppelklick auf den Regler setzt auf 0"><span class="swatch" style="background:${COLOR_SWATCH[k] || '#888'}"></span>${esc(p.label)}</label>
+      <input type="range" id="col-${k}" data-color="${k}" min="${p.min}" max="${p.max}" step="1" value="${pr.color[k] || 0}">
+      <span class="color-val" data-color-val="${k}"></span>`;
+}
+
+const COLOR_GROUP_HINT = {
+  tone: '(Tiefen: nur Dunkles dunkler, Helles bleibt – Sättigung: kräftigere Farben, ohne dunkler zu werden)',
+  strength: '(einzelne Farbbestandteile, wirkt vor allem auf helle und mittlere Töne)',
+  contrast: '(S-Kurve um 50 %: + = Helles heller, Dunkles dunkler)',
+};
+
+function renderColor(pr) {
+  const box = $('#printer-color');
+  if (!box || !pr.color_params) return;
+  const keys = Object.keys(pr.color_params);
+  const groups = Object.entries(pr.color_groups || {}).map(([g, label]) => ({ g, label, keys: keys.filter((k) => pr.color_params[k].group === g) })).filter((x) => x.keys.length);
+  const ids = S.project ? [...new Set(S.project.pages.flat().filter((id) => id && S.cardMap && S.cardMap[id]))] : [];
+  const prev = $('#color-src') ? $('#color-src').value : null;
+  const sel = prev !== null && (prev === '' || ids.includes(prev)) ? prev : (ids[0] || '');
+  const pdf = S.settings.print.color_in_pdf !== false;
+  const act = colorActive();
+  const orig = act.id === 'original';
+  const lt = pr.color_test;
+  box.innerHTML = `<h2>Farbprofile – ${esc(pr.label)} <span id="color-dirty" class="badge"></span></h2>
+    <div class="color-prof-row">
+      <label for="color-prof">Aktives Profil</label>
+      <select id="color-prof">${(pr.color_profiles || []).map((p) => `<option value="${esc(p.id)}" ${p.id === act.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <button class="btn small" data-action="printer-color-new" title="Neues Profil mit den aktuellen Reglerwerten">Neu…</button>
+      <button class="btn small" data-action="printer-color-rename" ${orig ? 'disabled' : ''}>Umbenennen</button>
+      <button class="btn small danger-ghost" data-action="printer-color-delete" ${orig ? 'disabled' : ''}>Löschen</button>
+    </div>
+    <div class="hint">Das aktive Profil gilt für alle Drucke auf <b>${esc(pr.label)}</b>; im Druckdialog lässt sich pro Auftrag ein anderes wählen.
+      Die Anpassung wird auf die Kartenbilder angewendet, Papierweiß und volles Schwarz bleiben unverändert.
+      ${pr.monochrome ? 'Laserdrucker: nur Schwarz – mehr <b>Schwarz</b> = mehr Toner.' : ''}
+      ${orig ? '<br><b>„Original“</b> ist fest eingebaut: Regler zum Ausprobieren verschieben, dann <i>Als neues Profil…</i> speichern.' : ''}</div>
+    ${groups.map(({ g, label, keys: ks }) => `<div class="color-group">${esc(label)} <span class="muted">${COLOR_GROUP_HINT[g] || ''}</span></div>
+      <div class="color-sliders">${ks.map((k) => colorSlider(pr, k)).join('')}</div>`).join('')}
+    <div class="color-test-box">
+      <b>Testblatt A6</b> <span class="muted">– 3 × 3 Varianten einer Karte in Originalgröße plus Farbkeile, z.B. für Holo-/Foilpapier.</span>
+      <div class="btn-row" style="margin-top:6px"><button class="btn small" data-action="printer-color-test">Testblatt erstellen…</button></div>
+      ${lt ? `<div class="color-test-last">Letzter Test: <b>${esc(lt.title)}</b> <span class="muted">(${esc(lt.time)})</span><br>
+        Testergebnis übernehmen: Variante <input type="text" id="color-test-code" maxlength="2" placeholder="B2" style="width:52px">
+        <button class="btn small" data-action="printer-color-apply-test">Übernehmen</button>
+        <span class="muted">setzt die Regler – danach speichern</span></div>` : ''}
+    </div>
+    <div class="color-preview-bar">
+      <select id="color-src">
+        <option value="" ${sel === '' ? 'selected' : ''}>Farbtafel (C, M, Y, K, R, G, B, Farbkreis)</option>
+        ${ids.map((id) => `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${esc(S.cardMap[id].name || id)}</option>`).join('')}
+      </select>
+      <button class="btn small" id="color-hold" title="Gedrückt halten: Original anzeigen">Vorher (halten)</button>
+    </div>
+    <div class="color-stage"><canvas id="color-canvas"></canvas><div id="color-cmp-label" class="color-cmp-label"></div></div>
+    <label class="chk"><input type="checkbox" id="color-pdf" ${pdf ? 'checked' : ''}> PDF-Downloads ebenfalls mit dem aktiven Farbprofil erzeugen</label>
+    <div class="note">Die Vorschau rechnet exakt wie der Druck (gleiches Ausgangsbild, gleiche Formel)${pr.monochrome ? ', in Graustufen wie der Laserdrucker' : ''}.
+      Wie Tinte auf dem Papier wirkt, zeigt nur ein Testdruck. Das Profil steht in der Seitenbeschriftung.</div>
+    <div class="btn-row">
+      <button class="btn" data-action="printer-color-reset">Alle auf 0</button>
+      <button class="btn" data-action="printer-color-new">Als neues Profil…</button>
+      <button class="btn primary" data-action="printer-color-save">${orig ? 'Als neues Profil speichern…' : 'Profil speichern'}</button>
+    </div>`;
+  box.oninput = (e) => { if (e.target.matches('[data-color]')) updateColorUi(); };
+  box.ondblclick = (e) => { if (e.target.matches('[data-color]')) { e.target.value = 0; updateColorUi(); } };
+  $('#color-src', box).onchange = loadColorSource;
+  $('#color-prof', box).onchange = async (e) => {
+    if (colorDirty() && !(await confirmBox('Profil wechseln', 'Die Regler haben ungespeicherte Änderungen. Verwerfen und Profil wechseln?', 'Verwerfen'))) {
+      e.target.value = colorActive().id;
+      return;
+    }
+    const r = await guard(() => api('POST', '/api/printer/color/active', { printer: curPrinter(), profile_id: e.target.value }));
+    applyColorState(r);
+    renderColor(S.printer);
+  };
+  const code = $('#color-test-code', box);
+  if (code) code.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ACTIONS['printer-color-apply-test'](); } };
+  const hold = $('#color-hold', box);
+  const show = (v) => (e) => { e.preventDefault(); CP.original = v; scheduleColorDraw(); };
+  hold.onpointerdown = show(true);
+  hold.onpointerup = show(false);
+  hold.onpointerleave = show(false);
+  hold.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') show(true)(e); };
+  hold.onkeyup = (e) => { if (e.key === ' ' || e.key === 'Enter') show(false)(e); };
+  CP.key = '';
+  updateColorUi();
+  loadColorSource();
+}
+
+async function saveColorAsNew() {
+  const name = await prompt('Neues Farbprofil', `Name (Drucker ${printerLabel()})`, colorActive().id === 'original' ? 'Holo-Papier' : `${colorActive().name} (Kopie)`);
+  if (!name) return;
+  const r = await guard(() => api('POST', '/api/printer/color/profiles', { printer: curPrinter(), name, color: readColorForm() }));
+  if (!r) return;
+  applyColorState(r);
+  toast(`Farbprofil „${name}“ angelegt und aktiviert`, 'ok');
+  renderColor(S.printer);
+}
+
+// ---- Testblatt-Dialog
+function colorTestDefaults(pr) {
+  const lt = pr.color_test;
+  const keys = Object.keys(pr.color_params);
+  const rowsP = keys.includes('shadows') ? 'shadows' : keys[0];
+  const colsP = keys.includes('saturation') ? 'saturation' : keys.find((k) => k !== rowsP);
+  const stored = lsGet(`colorTest:${curPrinter()}`);
+  let saved = null;
+  try { saved = stored ? JSON.parse(stored) : null; } catch (_) { saved = null; }
+  return {
+    title: '', card: (lt && lt.card) || '', crop: (lt && lt.crop) || 'text', base: pr.color_active,
+    rows: (lt && lt.rows) || { param: rowsP, center: 40, step: 40 },
+    cols: (lt && lt.cols) || { param: colsP, center: 30, step: 30 },
+    options: (lt && lt.options) || {},
+    ...(saved || {}),
+  };
+}
+
+function axisValues(pr, ax) {
+  const p = pr.color_params[ax.param];
+  if (!p) return [];
+  return [-1, 0, 1].map((i) => Math.min(p.max, Math.max(p.min, Math.round(ax.center + i * ax.step))));
+}
+
+async function openColorTestDialog() {
+  const pr = S.printer;
+  const d = colorTestDefaults(pr);
+  const cards = [...(S.cards || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const projIds = S.project ? [...new Set(S.project.pages.flat().filter(Boolean))] : [];
+  const card = d.card && S.cardMap[d.card] ? d.card : (projIds.find((id) => S.cardMap[id]) || '');
+  const paramSel = (id, cur) => `<select id="${id}">${Object.entries(pr.color_params).map(([k, p]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>`;
+  const optSel = (key) => {
+    const o = (pr.options || []).find((x) => x.key === key);
+    if (!o) return '';
+    const cur = d.options[key] || pr.effective[key];
+    return `<label>${esc(o.label)}</label><select data-topt="${key}">${o.choices.map((c) => `<option value="${esc(c.value)}" ${cur === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
+  };
+  const lt = pr.color_test;
+  const body = `<div class="form">
+      <label>Bezeichnung</label><input type="text" id="ct-title" value="${esc(d.title)}" placeholder="z.B. Runde 1 · Blatt 1 (sonst Datum)">
+      <label>Karte</label><select id="ct-card"><option value="">Farbtafel (keine Karte)</option>
+        ${cards.map((c) => `<option value="${esc(c.id)}" ${c.id === card ? 'selected' : ''}>${esc(c.name || c.id)}${projIds.includes(c.id) ? ' ·' : ''}</option>`).join('')}</select>
+      <label>Ausschnitt</label><select id="ct-crop">${Object.entries(COLOR_CROPS).map(([k, l]) => `<option value="${k}" ${k === d.crop ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <label>Basisprofil</label><select id="ct-base">${(pr.color_profiles || []).map((p) => `<option value="${esc(p.id)}" ${p.id === d.base ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <div class="note">Alle übrigen Regler kommen aus dem Basisprofil; variiert werden nur die zwei gewählten.</div>
+      <label>Zeilen A–C</label><div class="ct-axis">${paramSel('ct-rp', d.rows.param)} Mitte <input type="number" id="ct-rc" value="${d.rows.center}"> Schritt <input type="number" id="ct-rs" min="0" value="${d.rows.step}"></div>
+      <label>Spalten 1–3</label><div class="ct-axis">${paramSel('ct-cp', d.cols.param)} Mitte <input type="number" id="ct-cc" value="${d.cols.center}"> Schritt <input type="number" id="ct-cs" min="0" value="${d.cols.step}"></div>
+      <div class="note full" id="ct-summary"></div>
+      ${lt ? `<label>Verfeinern</label><div class="ct-axis">um Variante <input type="text" id="ct-refine" maxlength="2" placeholder="B2" style="width:52px"> aus „${esc(lt.title)}“
+        <button class="btn small" id="ct-refine-btn" type="button">Mitte setzen, Schritt halbieren</button></div>` : ''}
+      ${optSel('MediaType')}${optSel('cupsPrintQuality')}
+      <div class="note full">Gedruckt wird auf <b>A6 (105 × 148 mm)</b>, mit Rand, 1:1. Der <b>Papiertyp</b> bestimmt, wie viel Tinte der Drucker aufträgt –
+        auf jedem Blatt einen anderen Papiertyp zu probieren, bringt die meiste Information. Tipp: Runde 1 grob, dann mit „Verfeinern“ um den Gewinner.</div>
+    </div>`;
+  const collect = (bg) => {
+    const options = {};
+    $$('[data-topt]', bg).forEach((s) => { options[s.dataset.topt] = s.value; });
+    return {
+      printer: curPrinter(), title: $('#ct-title', bg).value.trim(), card: $('#ct-card', bg).value, crop: $('#ct-crop', bg).value,
+      base_profile_id: $('#ct-base', bg).value,
+      rows: { param: $('#ct-rp', bg).value, center: Number($('#ct-rc', bg).value) || 0, step: Math.abs(Number($('#ct-rs', bg).value) || 0) },
+      cols: { param: $('#ct-cp', bg).value, center: Number($('#ct-cc', bg).value) || 0, step: Math.abs(Number($('#ct-cs', bg).value) || 0) },
+      options,
+    };
+  };
+  const remember = (p) => lsSet(`colorTest:${curPrinter()}`, JSON.stringify({ title: p.title, card: p.card, crop: p.crop, base: p.base_profile_id, rows: p.rows, cols: p.cols, options: p.options }));
+  const run = async (bg, action) => {
+    const p = collect(bg);
+    if (p.rows.param === p.cols.param) { toast('Zeilen und Spalten brauchen zwei verschiedene Regler', 'bad'); return false; }
+    remember(p);
+    if (action === 'print') toast('Testblatt wird erstellt und gedruckt…');
+    const r = await guard(() => api('POST', '/api/printer/color/test', { ...p, action }));
+    if (!r) return false;
+    if (action === 'print') toast(`Testblatt „${r.title}“ an ${printerLabel()} gesendet (Job ${r.job}) – A6 einlegen!`, 'ok', 8000);
+    else window.open(r.url, '_blank');
+    const st = await api('GET', `/api/printer/color?printer=${curPrinter()}`).catch(() => null);
+    applyColorState(st);
+    renderColor(S.printer);
+    return true;
+  };
+  modal({
+    title: `Farb-Testblatt A6 – ${printerLabel()}`, body, wide: true,
+    buttons: [
+      { label: 'Abbrechen' },
+      { label: 'PDF ansehen', onClick: async (bg) => { await run(bg, 'pdf'); return false; } },  // Dialog bleibt offen
+      { label: '🖨 Testblatt drucken (A6)', cls: 'primary', onClick: (bg) => run(bg, 'print') },
+    ],
+    onOpen: (bg) => {
+      const summary = () => {
+        const p = collect(bg);
+        const lab = (ax) => `${esc(pr.color_params[ax.param].label)}: ${axisValues(pr, ax).map((v) => `${v > 0 ? '+' : ''}${v}`).join(' / ')}`;
+        $('#ct-summary', bg).innerHTML = `Zeilen A / B / C = ${lab(p.rows)} &nbsp;·&nbsp; Spalten 1 / 2 / 3 = ${lab(p.cols)}`;
+      };
+      bg.addEventListener('input', summary);
+      bg.addEventListener('change', summary);
+      summary();
+      const rb = $('#ct-refine-btn', bg);
+      if (rb) rb.onclick = () => {
+        const code = ($('#ct-refine', bg).value || '').trim().toUpperCase();
+        const m = /^([ABC])([123])$/.exec(code);
+        if (!m || !lt.variants[code]) { toast('Variante wie „B2“ eingeben (A–C, 1–3)', 'bad'); return; }
+        const v = lt.variants[code];
+        $('#ct-rp', bg).value = lt.rows.param; $('#ct-cp', bg).value = lt.cols.param;
+        if ($(`#ct-base option[value="${lt.base_profile_id}"]`, bg)) $('#ct-base', bg).value = lt.base_profile_id;
+        $('#ct-rc', bg).value = v[lt.rows.param]; $('#ct-cc', bg).value = v[lt.cols.param];
+        $('#ct-rs', bg).value = Math.max(1, Math.round(lt.rows.step / 2));
+        $('#ct-cs', bg).value = Math.max(1, Math.round(lt.cols.step / 2));
+        summary();
+        toast(`Mitte = ${code}, Schritte halbiert`, 'ok');
+      };
+    },
+  });
 }
 
 async function renderJobs() {
@@ -1551,6 +1861,41 @@ const ACTIONS = {
     S.settings = await api('PATCH', '/api/settings', { print: { use_calibration: $('#use-calib').checked } });
     toast('Druckoptionen gespeichert', 'ok');
     renderPrinter();
+  },
+  'printer-color-reset': () => { $$('#printer-color [data-color]').forEach((el) => { el.value = 0; }); updateColorUi(); },
+  'printer-color-save': async () => {
+    S.settings = await api('PATCH', '/api/settings', { print: { color_in_pdf: $('#color-pdf').checked } });
+    const act = colorActive();
+    if (act.id === 'original') { await saveColorAsNew(); return; }
+    const r = await guard(() => api('PUT', `/api/printer/color/profiles/${encodeURIComponent(act.id)}`, { color: readColorForm() }));
+    if (!r) return;
+    applyColorState(r);
+    toast(`Farbprofil „${act.name}“ gespeichert${r.description ? `: ${r.description}` : ''}`, 'ok');
+    updateColorUi();
+  },
+  'printer-color-new': saveColorAsNew,
+  'printer-color-rename': async () => {
+    const act = colorActive();
+    const name = await prompt('Farbprofil umbenennen', 'Neuer Name', act.name);
+    if (!name || name === act.name) return;
+    const r = await guard(() => api('PUT', `/api/printer/color/profiles/${encodeURIComponent(act.id)}`, { name }), 'Umbenannt');
+    if (r) { applyColorState(r); renderColor(S.printer); }
+  },
+  'printer-color-delete': async () => {
+    const act = colorActive();
+    if (!(await confirmBox('Farbprofil löschen', `Farbprofil „${esc(act.name)}“ löschen? Danach ist „Original“ aktiv.`, 'Löschen', true))) return;
+    const r = await guard(() => api('DELETE', `/api/printer/color/profiles/${encodeURIComponent(act.id)}`), 'Gelöscht');
+    if (r) { applyColorState(r); renderColor(S.printer); }
+  },
+  'printer-color-test': openColorTestDialog,
+  'printer-color-apply-test': () => {
+    const lt = S.printer && S.printer.color_test;
+    const code = (($('#color-test-code') || {}).value || '').trim().toUpperCase();
+    const v = lt && lt.variants[code];
+    if (!v) { toast('Variante wie „B2“ eingeben (Zeile A–C, Spalte 1–3)', 'bad'); return; }
+    $$('#printer-color [data-color]').forEach((el) => { el.value = v[el.dataset.color] || 0; });
+    updateColorUi();
+    toast(`Werte von ${code} übernommen: ${colorDesc(v) || 'keine Anpassung'} – jetzt speichern`, 'ok', 6000);
   },
   'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {}, printer: curPrinter() }), 'Zurückgesetzt'); renderPrinter(); },
   'printer-diagnostics': showDiagnostics,

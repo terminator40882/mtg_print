@@ -240,3 +240,25 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
   .side.left { width: 220px; }
   .side-lib { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Farbanpassung pro Drucker */
+.color-group { font-size: 12px; font-weight: 600; margin: 12px 0 2px; color: #475066; }
+.color-group .muted { font-weight: 400; }
+.color-sliders { display: grid; grid-template-columns: 130px 1fr 56px; gap: 6px 10px; align-items: center; margin: 4px 0 6px; font-size: 13px; }
+.color-sliders label { display: flex; align-items: center; gap: 6px; }
+.color-sliders input[type=range] { width: 100%; }
+.color-sliders .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid #0002; flex: none; }
+.color-val { text-align: right; font-variant-numeric: tabular-nums; }
+.color-preview-bar { display: flex; gap: 8px; align-items: center; margin: 12px 0 6px; }
+.color-preview-bar select { flex: 1; min-width: 0; }
+#color-hold { user-select: none; touch-action: none; white-space: nowrap; }
+.color-stage { position: relative; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+.color-stage canvas { width: 100%; height: auto; display: block; max-height: 70vh; object-fit: contain; }
+.color-cmp-label { position: absolute; left: 12px; top: 12px; font-size: 11px; background: #000a; color: #fff; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+.color-prof-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.color-prof-row label { font-size: 13px; font-weight: 600; }
+.color-prof-row select { flex: 1 1 160px; min-width: 0; }
+.color-test-box { margin: 12px 0 4px; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13px; }
+.color-test-last { margin-top: 8px; line-height: 1.9; }
+.ct-axis { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.ct-axis input[type=number] { width: 70px; }

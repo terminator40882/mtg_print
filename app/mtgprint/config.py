@@ -113,6 +113,15 @@ PAPER_SIZES_MM = {
     "13x18": (127.0, 177.8),   # 13 x 18 cm Fotopapier = 5 x 7 Zoll
     "Letter": (215.9, 279.4),
 }
+# Nur für Farb-Testblätter (Reiter Drucker), NICHT als Papier im Kartenlayout wählbar
+TEST_PAPER_SIZES_MM = {"A6": (105.0, 148.0)}
+
+
+def paper_mm(paper: str) -> tuple[float, float]:
+    """Blattgröße in mm – Layout-Papiere und Testblatt-Formate."""
+    return PAPER_SIZES_MM.get(paper) or TEST_PAPER_SIZES_MM.get(paper) or PAPER_SIZES_MM["A4"]
+
+
 PAPER_LABELS = {
     "A4": "A4 (210 × 297 mm)",
     "13x18": "13 × 18 cm Foto (5 × 7″)",
