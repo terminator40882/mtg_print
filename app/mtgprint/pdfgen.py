@@ -168,8 +168,9 @@ class ImageCache:
     reichen Threads. reportlab dedupliziert identische Bilder im PDF.
     """
 
-    def __init__(self, cards: dict, layout: dict, max_dpi: float | None = None):
+    def __init__(self, cards: dict, layout: dict, max_dpi: float | None = None, symbol: dict | None = None):
         self.cards = cards
+        self.symbol = symbol
         self.layout = layout
         q = layout["quality"]
         dpi = imaging.QUALITY_MAX_DPI[q]
@@ -187,7 +188,7 @@ class ImageCache:
             return None
         data, fx, fy = imaging.pdf_image(path, card, self.layout["quality"], self.max_dpi,
                                          self.layout["synthetic_bleed"], self.layout["card_w"],
-                                         self.layout["card_h"])
+                                         self.layout["card_h"], symbol=self.symbol)
         src = str(data) if isinstance(data, Path) else ImageReader(io.BytesIO(data))
         return src, fx, fy
 
@@ -242,15 +243,17 @@ def _new_canvas(path: Path, geo: dict, title: str) -> rl_canvas.Canvas:
 
 
 def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | None = None,
-                      pages: list[int] | None = None, max_dpi: float | None = None) -> dict:
-    """max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken."""
+                      pages: list[int] | None = None, max_dpi: float | None = None,
+                      symbol: dict | None = None) -> dict:
+    """max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken.
+    symbol: aktives Symbol-Profil (symbols.get_profile) für den Rand unten rechts."""
     layout = normalize_layout(project.get("layout"))
     geo = geometry(layout)
     all_pages = project.get("pages", [])
     indices = pages if pages is not None else list(range(len(all_pages)))
     indices = [i for i in indices if 0 <= i < len(all_pages)]
     c = _new_canvas(out, geo, project.get("name", "MTG Proxies"))
-    cache = ImageCache(cards, layout, max_dpi)
+    cache = ImageCache(cards, layout, max_dpi, symbol)
     cache.prefetch(s for pi in indices for s in all_pages[pi])
     missing = set()
     n_cards = 0

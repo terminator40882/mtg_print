@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
-from . import config
+from . import config, symbols
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # große MPC-Scans (1200 DPI) zulassen
 
@@ -75,6 +75,7 @@ class Prepared:
     fy: float            # Bleed oben/unten als Anteil der Bildhöhe
     synthetic: bool      # Bleed wurde künstlich erzeugt
     watermark: tuple | None = None  # geschwärzte Fläche (Bildanteile x0, y0, x1, y1)
+    symbol: tuple | None = None     # eingesetztes Symbol (Bildanteile x0, y0, x1, y1)
 
     @property
     def card_px(self) -> tuple[float, float]:
@@ -442,6 +443,41 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy()}
 
 
+SYM_DARK = 45        # Platz des Symbols: Luminanz darunter = schwarzer Rand …
+SYM_BLACK = 50       # … und kein Farbkanal heller (nicht dunkelblau/-rot)
+SYM_FREE = 0.99      # Anteil der Pixel, die so dunkel sein müssen
+
+
+def _slot_free(im: Image.Image, box: tuple, margin: tuple) -> bool:
+    """Ist der Platz (Bildanteile, samt Rand ``margin``) freier schwarzer Kartenrand?"""
+    w, h = im.size
+    x0, y0 = math.floor((box[0] - margin[0]) * w), math.floor((box[1] - margin[1]) * h)
+    x1, y1 = math.ceil((box[2] + margin[0]) * w), math.ceil((box[3] + margin[1]) * h)
+    if x0 < 0 or y0 < 0 or x1 > w or y1 > h or x1 <= x0 or y1 <= y0:
+        return False
+    a = np.asarray(im.crop((x0, y0, x1, y1)).convert("RGB")).astype(np.int16)
+    lum = a.mean(axis=2)
+    return (lum < SYM_DARK).mean() >= SYM_FREE and (a.max(axis=2) < SYM_BLACK).mean() >= SYM_FREE
+
+
+def _draw_symbol(im: Image.Image, box: tuple, profile: dict, rotation: int) -> Image.Image:
+    """Symbol in Bildauflösung rastern und an ``box`` (Originalausrichtung) einsetzen."""
+    w, h = im.size
+    ow, oh = (h, w) if rotation in (90, 270) else (w, h)   # Bildgröße in Originalausrichtung
+    height_px = max(4, round((box[3] - box[1]) * oh))
+    mask = symbols.render_mask(profile["shape"], height_px)
+    tr = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+    if rotation in tr:
+        mask = mask.transpose(tr[rotation])
+    x0, y0, x1, y1 = _rotate_box(box, rotation)
+    cx, cy = (x0 + x1) / 2 * w, (y0 + y1) / 2 * h
+    pos = (round(cx - mask.width / 2), round(cy - mask.height / 2))
+    g = int(profile.get("gray", 255))
+    out = im.copy()
+    out.paste(Image.new("RGB", mask.size, (g, g, g)), pos, mask)
+    return out
+
+
 def _rotate_box(box: tuple, rotation: int) -> tuple:
     """Box (Bildanteile) der Originalausrichtung -> nach ``prepare``-Drehung."""
     x0, y0, x1, y1 = box
@@ -532,8 +568,11 @@ def _pad(im: Image.Image, px_x: int, px_y: int, mode: str) -> Image.Image:
 def prepare(path: Path, card: dict, max_dpi: float | None = None,
             synthetic_bleed_mm: float = config.SYNTHETIC_BLEED_MM,
             card_w_mm: float = config.DEFAULT_CARD_W_MM,
-            card_h_mm: float = config.DEFAULT_CARD_H_MM) -> Prepared:
-    """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed."""
+            card_h_mm: float = config.DEFAULT_CARD_H_MM, symbol: dict | None = None) -> Prepared:
+    """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed.
+
+    ``symbol``: aktives Symbol-Profil (``symbols.get_profile``) – wird dort eingesetzt, wo
+    ein Wasserzeichen geschwärzt wurde."""
     im = open_image(path)
     wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
     rotation = int(card.get("rotation", 0)) % 360
@@ -563,10 +602,23 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     im = _to_srgb(im)
     im = _flatten(im, bool(card.get("fill_corners", True)))
 
-    wm_box = None
+    wm_box = sym_box = None
     if wm:
         im = _blackout(im, wm, rotation)
         wm_box = _rotate_box(wm["box"], rotation)
+    if symbol:
+        # fester Platz unten rechts in Leserichtung der Karte (= Originalausrichtung des Bildes);
+        # Kartenmaße je Achse nach dem Seitenverhältnis (quer liegende Karten: Breite = 88 mm)
+        turned = rotation in (90, 270)
+        fw_mm, fh_mm = (card_h_mm, card_w_mm) if im.width > im.height else (card_w_mm, card_h_mm)
+        fxo, fyo = (fy, fx) if turned else (fx, fy)
+        cwo, cho = (fh_mm, fw_mm) if turned else (fw_mm, fh_mm)
+        sb = symbols.slot_box(symbol, fxo, fyo, cwo, cho)
+        rb = _rotate_box(sb, rotation)
+        m = symbols.SLOT_MARGIN_MM
+        if _slot_free(im, rb, (m * (1 - 2 * fx) / fw_mm, m * (1 - 2 * fy) / fh_mm)):
+            im = _draw_symbol(im, sb, symbol, rotation)
+            sym_box = rb
 
     synthetic = False
     if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
@@ -581,11 +633,12 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         fx = pad_x / im.size[0]
         fy = pad_y / im.size[1]
         synthetic = True
-        if wm_box:  # Box auf das vergrößerte Bild umrechnen
-            nw, nh = im.size
-            wm_box = ((wm_box[0] * w + pad_x) / nw, (wm_box[1] * h + pad_y) / nh,
-                      (wm_box[2] * w + pad_x) / nw, (wm_box[3] * h + pad_y) / nh)
-    return Prepared(im, fx, fy, synthetic, wm_box)
+        nw, nh = im.size
+        # Boxen auf das vergrößerte Bild umrechnen
+        wm_box, sym_box = ((None if b is None else ((b[0] * w + pad_x) / nw, (b[1] * h + pad_y) / nh,
+                                                     (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh))
+                           for b in (wm_box, sym_box))
+    return Prepared(im, fx, fy, synthetic, wm_box, sym_box)
 
 
 def effective_dpi(w: int, h: int, card: dict) -> float:
@@ -596,14 +649,15 @@ def effective_dpi(w: int, h: int, card: dict) -> float:
     return w * (1 - 2 * fx) / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
 
 
-def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360) -> dict:
+def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbol: dict | None = None) -> dict:
     """Thumbnail (Karte + Bleed) erzeugen. Gibt die Bleed-Anteile zurück."""
     dpi = width_px / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
-    p = prepare(path, card, max_dpi=dpi)
+    p = prepare(path, card, max_dpi=dpi, symbol=symbol)
     out.parent.mkdir(parents=True, exist_ok=True)
     p.image.save(out, "JPEG", quality=85, optimize=True)
     box = [round(v, 4) for v in p.watermark] if p.watermark else None
-    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": box}
+    sym = [round(v, 4) for v in p.symbol] if p.symbol else None
+    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": box, "symbol_box": sym}
 
 
 def encode_for_pdf(p: Prepared, quality: str) -> io.BytesIO:
@@ -634,11 +688,12 @@ def _is_srgb(icc: bytes | None) -> bool:
         return False
 
 
-def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float, card_h_mm: float):
+def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float, card_h_mm: float,
+                 symbol: dict | None = None):
     """Original-JPEG unverändert einbetten, wenn keine Bearbeitung nötig ist
     (schnell und ohne erneute JPEG-Kompression)."""
-    if int(card.get("rotation", 0)) % 360 or card.get("bleed_mode") == "none":
-        return None
+    if symbol or int(card.get("rotation", 0)) % 360 or card.get("bleed_mode") == "none":
+        return None  # Symbol: jede Karte wird ggf. verändert
     with Image.open(path) as im:
         if im.format != "JPEG" or im.mode not in ("RGB", "L"):
             return None
@@ -660,19 +715,20 @@ def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float
 
 
 def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
-              synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float) -> tuple[Path | bytes, float, float]:
+              synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float,
+              symbol: dict | None = None) -> tuple[Path | bytes, float, float]:
     """Liefert (Datei oder Bilddaten, fx, fy) für die PDF – mit Festplatten-Cache.
 
     Bevorzugt einen Dateipfad: reportlab erkennt Duplikate dann am Pfad statt jedes
     Bild bei jedem Einsatz komplett zu dekodieren und zu hashen."""
-    pt = _passthrough(path, card, max_dpi, card_w_mm, card_h_mm)
+    pt = _passthrough(path, card, max_dpi, card_w_mm, card_h_mm, symbol)
     if pt:
         return pt
     st = path.stat()
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
                           card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"),
-                          card.get("watermark", "auto"), 7])
+                          card.get("watermark", "auto"), symbols.cache_key(symbol), 8])
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"
@@ -683,7 +739,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     except (OSError, ValueError, KeyError):
         pass
     p = prepare(path, card, max_dpi=max_dpi, synthetic_bleed_mm=synthetic_bleed_mm,
-                card_w_mm=card_w_mm, card_h_mm=card_h_mm)
+                card_w_mm=card_w_mm, card_h_mm=card_h_mm, symbol=symbol)
     data = encode_for_pdf(p, quality).getvalue()
     try:
         config.CACHE_DIR.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import re
 import shutil
@@ -15,10 +16,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage
+from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage, symbols
 from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -92,6 +93,11 @@ def info():
         "spacing_layouts": SPACING_LAYOUTS,
         "bleed_modes": imaging.BLEED_MODES,
         "watermark_modes": imaging.WATERMARK_MODES,
+        "symbol_profiles": {k: {"name": v["name"], "description": v.get("description", ""),
+                                "height_mm": v.get("height_mm"), "has_shape": bool(v.get("shape")),
+                                "style": v.get("style", "")}
+                            for k, v in symbols.PROFILES.items()},
+        "symbol_size_range": symbols.SIZE_RANGE_MM,
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
         "presets": {k: v for k, v in PRESETS.items()},
@@ -107,7 +113,69 @@ def get_settings():
 
 @app.patch("/api/settings")
 def patch_settings(patch: dict = Body(...)):
-    return storage.update_settings(patch)
+    before = _symbol()
+    s = storage.update_settings(patch)
+    if "symbol" in patch and _symbol(s) != before:
+        _refresh_symbol_cards(_symbol(s))
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Symbol unten rechts (Profile aus symbols.py, global für alle Karten)
+# ---------------------------------------------------------------------------
+def _symbol(s: dict | None = None) -> dict | None:
+    """Aktives Symbol-Profil (oder None = kein Symbol)."""
+    return symbols.get_profile((s or storage.get_settings()).get("symbol"))
+
+
+def _symbol_key(symbol: dict | None) -> str:
+    """Kennung des Symbols, mit dem eine Vorschau erzeugt wurde."""
+    return json.dumps(symbols.cache_key(symbol))
+
+
+def _refresh_symbol_cards(symbol: dict | None) -> int:
+    """Vorschaubilder aller Karten neu erzeugen (das Symbol sitzt auf jeder Karte mit freiem
+    schwarzem Rand unten rechts). Gibt die Anzahl zurück."""
+    cards = storage.get_cards()
+    todo = list(cards.values())
+    if todo:
+        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
+            list(ex.map(lambda c: _refresh_card(c, symbol), todo))
+        storage.save_cards(cards)
+    return len(todo)
+
+
+@app.put("/api/symbol")
+def put_symbol(payload: dict = Body(...)):
+    """Symbol-Profil wählen: {"profile": "goblin", "height_mm": 2.4 | null}."""
+    prof = payload.get("profile", symbols.DEFAULT_PROFILE)
+    if prof not in symbols.PROFILES:
+        raise ValueError("Unbekanntes Symbol-Profil")
+    h = payload.get("height_mm")
+    if h is not None:
+        h = float(h)
+        lo, hi = symbols.SIZE_RANGE_MM
+        if not lo <= h <= hi:
+            raise ValueError(f"Symbolhöhe muss zwischen {lo} und {hi} mm liegen")
+    before = _symbol()
+    s = storage.update_settings({"symbol": {"profile": prof, "height_mm": h}})
+    n = _refresh_symbol_cards(_symbol(s)) if _symbol(s) != before else 0
+    return {"settings": s, "refreshed": n}
+
+
+@app.get("/api/symbols/{profile_id}/preview.png")
+def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600)):
+    return Response(symbols.preview_png(profile_id, height), media_type="image/png",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/symbols/demo.png")
+def symbol_demo(profile: str = Query(...), height_mm: float | None = Query(None)):
+    """Kartenausschnitt unten rechts vorher/nachher mit einer Beispielkarte."""
+    if profile not in symbols.PROFILES:
+        raise KeyError(profile)
+    return Response(symbols.demo_png({"profile": profile, "height_mm": height_mm}), media_type="image/png",
+                    headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/geometry")
@@ -148,8 +216,13 @@ def _set_detection(card: dict, w: int, h: int) -> None:
     card["detect_v"] = DETECT_V
 
 
-def _refresh_card(card: dict) -> dict:
+_CURRENT = object()
+
+
+def _refresh_card(card: dict, symbol=_CURRENT) -> dict:
     path = config.CARDS_DIR / card["file"]
+    if symbol is _CURRENT:
+        symbol = _symbol()
     w, h = imaging.image_size(path)
     card["w"], card["h"] = w, h
     card["suggested_mode"] = imaging.suggest_mode(w, h)
@@ -157,9 +230,10 @@ def _refresh_card(card: dict) -> dict:
     # Bleed, den das Seitenverhältnis dieses Bildes nahelegt (mm pro Seite) – zur Kontrolle
     _set_detection(card, rw, rh)
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
-    thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg")
+    thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
-                watermark_box=thumb["watermark_box"])
+                watermark_box=thumb["watermark_box"], symbol_box=thumb["symbol_box"],
+                symbol_key=_symbol_key(symbol))
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
 
@@ -238,7 +312,9 @@ def _place(project: dict, ids: list[str]) -> int:
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
-    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V]
+    sk = _symbol_key(_symbol())
+    # neu analysieren: ältere Versionen und Vorschaubilder, deren Symbol nicht dem aktiven Profil entspricht
+    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))
@@ -525,7 +601,7 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
-    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi)
+    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi, symbol=_symbol(s))
     _cleanup_exports()
     return out, result, p
 

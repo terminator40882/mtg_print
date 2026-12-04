@@ -97,7 +97,7 @@ Karten in den nicht bedruckbaren Rand reichen.
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
 Konfiguration als JSON (Standard-Layout, Upload-Standard, Druckoptionen und Kalibrierprofile
-beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Ansicht) – zum Kopieren
+beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Symbol-Profil, Ansicht) – zum Kopieren
 oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
 `_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
 Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
@@ -153,6 +153,61 @@ Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Plane
 - In der Bibliothek zeigt „Wasserzeichen geschwärzt“, wo etwas erkannt wurde; für mehrere
   Karten auf einmal gibt es in der Leiste *Wasserzeichen … Setzen*.
 - Standard für neue Uploads: Upload-Dialog bzw. *Einstellungen → Upload*.
+
+## Symbol unten rechts (Symbol-Profile)
+
+Wo ein Wasserzeichen geschwärzt wurde, kann stattdessen ein **kleines schwarz-weißes Symbol**
+stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; das gewählte gilt
+**für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
+betroffenen Karten neu erzeugt.
+
+**Standard: klassischer Goblinkopf** (hinterlegt in `app/mtgprint/defaults.json`). Er ist ohne
+weiteres Zutun aktiv – auch für schon vorhandene Karten: Deren Vorschau wird beim nächsten Laden
+der Bibliothek einmalig mit Symbol neu erzeugt. Wer kein Symbol möchte, wählt „Kein Symbol“.
+
+Bei 41 echten MPC-Fill-Bildern (Kreaturen, Hexereien, Planeswalker von 17 Erstellern) sitzt der
+Goblinkopf bei 30 an dieser Stelle; die übrigen haben dort keinen freien schwarzen Rand (farbiger
+Rand, Rahmen sehr tief oder Schrift auf dem Platz).
+
+**40 Profile:** 36 Goblinköpfe in 9 Stilen (Klassisch, Geometrisch, Niedlich, Krieger, Tribal,
+Linie, Pixel, Charaktere, Emblem) plus 4 weitere Motive. In der Auswahl sind sie nach Stil
+gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druckgröße bei 300 DPI.
+
+![Goblin-Designs nach Stil](docs/goblin-designs.png)
+
+![Symbol-Profile](docs/symbol-profile.png)
+
+![Kartenausschnitte unten rechts mit jedem Profil](docs/symbol-ausschnitte.png)
+
+![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
+
+| Profil | Motiv |
+|---|---|
+| **Goblinkopf** | frontal, große spitze Ohren mit Ohrmuschel, böse Augen, Hauer |
+| **Goblin seitlich** | Profil mit Hakennase und langem, nach hinten gerichtetem Ohr |
+| **Goblin mit Helm** | Spitzhelm, darunter die großen Ohren |
+| **Goblin grinsend** | große runde Augen, breites Grinsen voller Zähne, hängende Ohren |
+| **Totenkopf** | schlichter Schädel |
+| **Drachenkopf** | seitlich, offenes Maul mit Reißzähnen, zwei Hörner |
+| **Flamme** | Flamme mit ausgesparter Innenflamme |
+| **Krone** | drei Zacken mit Kugeln |
+
+Alle Symbole sind hellgrau-weiß auf dem schwarzen Rand. Die Formen sind als Vektoren
+hinterlegt und werden in der Auflösung des Kartenbildes gerastert.
+- **Platzierung – auf allen Karten an derselben Stelle:** rechtsbündig **3,2 mm** vor der rechten
+  Schnittkante (bündig unter dem rechten Rahmenrand) und **0,7 mm** über der unteren Schnittkante,
+  **1,8 mm** hoch (einstellbar 1,4–3 mm). Der Platz wurde an 41 echten MPC-Fill-Bildern verschiedener
+  Ersteller ausgemessen: Stärke/Widerstand-Box und Loyalitäts-Schild enden bei üblichen Rahmen
+  ≥ 2,8 mm über der Kante, das Symbol bleibt darunter.
+- Das Symbol kommt auf **jede** Karte, deren Rand an dieser Stelle frei und schwarz ist (samt 0,25 mm
+  Abstand ringsum) – auch ohne Wasserzeichen. Ein dort erkanntes Wasserzeichen wird vorher
+  geschwärzt. Ist der Rand nicht schwarz, ragt ein Rahmenteil hinein oder steht dort Schrift
+  (z.B. ein nicht erkanntes Wasserzeichen), entfällt es – übermalt wird nie etwas.
+- Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert.
+- Neue Designs: eine Datei `app/mtgprint/symbol_designs/style_<name>.py` mit `STYLE` und `DESIGNS`
+  anlegen (Format wie `SHAPES` in `symbols.py`) – sie wird automatisch als Profil registriert.
+  Vorschau und Prüfung (Seitenverhältnis, Weißanteil, Platz im Rand, Ansicht bei 600/300/150 DPI):
+  `python tools/render_symbol_designs.py mtgprint/symbol_designs/style_<name>.py vorschau.png` (im Ordner `app/`).
 
 ## Bedienung – die wichtigsten Abläufe
 
