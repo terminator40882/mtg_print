@@ -134,10 +134,10 @@ def _symbol_key(symbol: dict | None) -> str:
 
 
 def _refresh_symbol_cards(symbol: dict | None) -> int:
-    """Vorschaubilder aller Karten mit geschwärztem Wasserzeichen neu erzeugen
-    (nur dort sitzt ein Symbol). Gibt die Anzahl zurück."""
+    """Vorschaubilder aller Karten neu erzeugen (das Symbol sitzt auf jeder Karte mit freiem
+    schwarzem Rand unten rechts). Gibt die Anzahl zurück."""
     cards = storage.get_cards()
-    todo = [c for c in cards.values() if c.get("watermark_box") or c.get("symbol_box")]
+    todo = list(cards.values())
     if todo:
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(lambda c: _refresh_card(c, symbol), todo))
@@ -313,9 +313,8 @@ def _place(project: dict, ids: list[str]) -> int:
 def list_cards():
     cards = storage.get_cards()
     sk = _symbol_key(_symbol())
-    # neu analysieren: ältere Versionen; Vorschau mit Wasserzeichen, deren Symbol nicht dem aktiven Profil entspricht
-    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V
-               or ((c.get("watermark_box") or c.get("symbol_box")) and c.get("symbol_key") != sk)]
+    # neu analysieren: ältere Versionen und Vorschaubilder, deren Symbol nicht dem aktiven Profil entspricht
+    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))

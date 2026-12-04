@@ -199,8 +199,17 @@ def _register_designs() -> None:
 _register_designs()
 DEFAULT_PROFILE = "none"
 SHAPE_VERSION = 1           # erhöhen, wenn sich eine Form ändert (PDF-Cache)
-MIN_HEIGHT_MM = 1.4          # kleiner wird nichts gedruckt (nicht mehr erkennbar)
-SIZE_RANGE_MM = (1.4, 4.0)   # erlaubte Höhe in den Einstellungen
+SIZE_RANGE_MM = (1.4, 3.0)   # erlaubte Höhe in den Einstellungen
+
+# Fester Platz auf JEDER Karte (Originalausrichtung, ab Schnittkante gemessen): Das Symbol steht
+# rechtsbündig 3,2 mm vor der rechten Kante (bündig unter dem rechten Rahmenrand) und 0,7 mm über
+# der unteren Kante, 1,8 mm hoch. Gemessen an 41 MPC-Fill-Bildern verschiedener Ersteller: Bei
+# 1,8 mm bleibt es bei allen üblichen Rahmen unter der Stärke/Widerstand-Box bzw. dem
+# Loyalitäts-Schild (deren Unterkante liegt ≥ 2,8 mm über der Schnittkante).
+SLOT_RIGHT_MM = 3.2
+SLOT_BOTTOM_MM = 0.7
+DEFAULT_HEIGHT_MM = 1.8
+SLOT_MARGIN_MM = 0.25        # so viel Rand rings um das Symbol muss ebenfalls frei sein
 
 
 def get_profile(symbol_settings: dict | None) -> dict | None:
@@ -209,11 +218,24 @@ def get_profile(symbol_settings: dict | None) -> dict | None:
     prof = PROFILES.get(s.get("profile") or DEFAULT_PROFILE)
     if not prof or not prof.get("shape"):
         return None
-    out = {"id": s.get("profile"), **prof}
+    out = {"id": s.get("profile"), **prof, "height_mm": DEFAULT_HEIGHT_MM}
     h = s.get("height_mm")
     if isinstance(h, (int, float)) and h > 0:
         out["height_mm"] = max(SIZE_RANGE_MM[0], min(float(h), SIZE_RANGE_MM[1]))
     return out
+
+
+def slot_box(profile: dict, fx: float, fy: float, card_w_mm: float, card_h_mm: float) -> tuple:
+    """Fester Platz des Symbols als Bildanteile (x0, y0, x1, y1) – auf allen Karten gleich.
+
+    ``fx``/``fy``: Bleed-Anteile, ``card_*_mm``: Kartenmaße, beides in derselben Ausrichtung."""
+    mx = (1 - 2 * fx) / card_w_mm      # Bildanteil je mm
+    my = (1 - 2 * fy) / card_h_mm
+    h = float(profile["height_mm"])
+    w = h * aspect(profile["shape"])
+    x1 = 1 - fx - SLOT_RIGHT_MM * mx
+    y1 = 1 - fy - SLOT_BOTTOM_MM * my
+    return (x1 - w * mx, y1 - h * my, x1, y1)
 
 
 def aspect(shape: str) -> float:
@@ -267,7 +289,7 @@ def cache_key(profile: dict | None) -> list | None:
     if not profile:
         return None
     return [profile.get("shape"), round(float(profile.get("height_mm", 0)), 2), profile.get("gray"),
-            profile.get("align"), SHAPE_VERSION]
+            SLOT_RIGHT_MM, SLOT_BOTTOM_MM, SLOT_MARGIN_MM, SHAPE_VERSION, "fest"]
 
 
 # ---------------------------------------------------------------------------

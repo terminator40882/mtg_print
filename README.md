@@ -165,6 +165,10 @@ betroffenen Karten neu erzeugt.
 weiteres Zutun aktiv – auch für schon vorhandene Karten: Deren Vorschau wird beim nächsten Laden
 der Bibliothek einmalig mit Symbol neu erzeugt. Wer kein Symbol möchte, wählt „Kein Symbol“.
 
+Bei 41 echten MPC-Fill-Bildern (Kreaturen, Hexereien, Planeswalker von 17 Erstellern) sitzt der
+Goblinkopf bei 30 an dieser Stelle; die übrigen haben dort keinen freien schwarzen Rand (farbiger
+Rand, Rahmen sehr tief oder Schrift auf dem Platz).
+
 **40 Profile:** 36 Goblinköpfe in 9 Stilen (Klassisch, Geometrisch, Niedlich, Krieger, Tribal,
 Linie, Pixel, Charaktere, Emblem) plus 4 weitere Motive. In der Auswahl sind sie nach Stil
 gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druckgröße bei 300 DPI.
@@ -177,26 +181,28 @@ gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druc
 
 ![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
 
-| Profil | Motiv | Höhe |
-|---|---|---|
-| **Goblinkopf** | frontal, große spitze Ohren mit Ohrmuschel, böse Augen, Hauer | 2,4 mm |
-| **Goblin seitlich** | Profil mit Hakennase und langem, nach hinten gerichtetem Ohr | 2,4 mm |
-| **Goblin mit Helm** | Spitzhelm, darunter die großen Ohren | 2,6 mm |
-| **Goblin grinsend** | große runde Augen, breites Grinsen voller Zähne, hängende Ohren | 2,4 mm |
-| **Totenkopf** | schlichter Schädel | 2,4 mm |
-| **Drachenkopf** | seitlich, offenes Maul mit Reißzähnen, zwei Hörner | 2,6 mm |
-| **Flamme** | Flamme mit ausgesparter Innenflamme | 2,6 mm |
-| **Krone** | drei Zacken mit Kugeln | 2,2 mm |
+| Profil | Motiv |
+|---|---|
+| **Goblinkopf** | frontal, große spitze Ohren mit Ohrmuschel, böse Augen, Hauer |
+| **Goblin seitlich** | Profil mit Hakennase und langem, nach hinten gerichtetem Ohr |
+| **Goblin mit Helm** | Spitzhelm, darunter die großen Ohren |
+| **Goblin grinsend** | große runde Augen, breites Grinsen voller Zähne, hängende Ohren |
+| **Totenkopf** | schlichter Schädel |
+| **Drachenkopf** | seitlich, offenes Maul mit Reißzähnen, zwei Hörner |
+| **Flamme** | Flamme mit ausgesparter Innenflamme |
+| **Krone** | drei Zacken mit Kugeln |
 
 Alle Symbole sind hellgrau-weiß auf dem schwarzen Rand. Die Formen sind als Vektoren
-hinterlegt und werden in der Auflösung des Kartenbildes gerastert – sie bleiben auch bei
-300 DPI erkennbar.
-- **Platzierung:** auf Höhe der entfernten Schrift, rechtsbündig dort, wo das Wasserzeichen
-  endete. Das Symbol sitzt nur auf freiem schwarzem Rand: Stärke/Widerstand-Box, Rahmen und
-  Sammlerinfos werden nicht berührt (≈ 0,15 mm Abstand), zur Schnittkante und zur runden Ecke
-  bleibt Abstand. Ist der Rand zu schmal, wird es verkleinert (bis 1,4 mm), sonst weggelassen.
-- **Höhe** lässt sich pro Installation anpassen (1,4–4 mm, leer = Profil-Standard).
-- Karten **ohne** erkanntes Wasserzeichen (oder Wasserzeichen „Nicht verändern“) bekommen kein Symbol.
+hinterlegt und werden in der Auflösung des Kartenbildes gerastert.
+- **Platzierung – auf allen Karten an derselben Stelle:** rechtsbündig **3,2 mm** vor der rechten
+  Schnittkante (bündig unter dem rechten Rahmenrand) und **0,7 mm** über der unteren Schnittkante,
+  **1,8 mm** hoch (einstellbar 1,4–3 mm). Der Platz wurde an 41 echten MPC-Fill-Bildern verschiedener
+  Ersteller ausgemessen: Stärke/Widerstand-Box und Loyalitäts-Schild enden bei üblichen Rahmen
+  ≥ 2,8 mm über der Kante, das Symbol bleibt darunter.
+- Das Symbol kommt auf **jede** Karte, deren Rand an dieser Stelle frei und schwarz ist (samt 0,25 mm
+  Abstand ringsum) – auch ohne Wasserzeichen. Ein dort erkanntes Wasserzeichen wird vorher
+  geschwärzt. Ist der Rand nicht schwarz, ragt ein Rahmenteil hinein oder steht dort Schrift
+  (z.B. ein nicht erkanntes Wasserzeichen), entfällt es – übermalt wird nie etwas.
 - Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert.
 - Neue Designs: eine Datei `app/mtgprint/symbol_designs/style_<name>.py` mit `STYLE` und `DESIGNS`
   anlegen (Format wie `SHAPES` in `symbols.py`) – sie wird automatisch als Profil registriert.

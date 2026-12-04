@@ -1416,7 +1416,7 @@ function renderSymbolSettings() {
       ${g ? `<h4 class="sym-group">${esc(g)}</h4>` : ''}<div class="sym-list">${items.map(opt).join('')}</div>`).join('')}</div>
     <div class="form">
       <label>Höhe</label><div class="unit"><input type="number" id="sym-h" step="0.1" min="${lo}" max="${hi}" value="${cur.height_mm ?? ''}"> mm
-        <span class="muted">leer = Profil-Standard; ist der Rand zu schmal, wird es automatisch kleiner</span></div>
+        <span class="muted">leer = 1,8 mm. Sitzt auf jeder Karte an derselben Stelle: 3,2 mm vor der rechten, 0,7 mm über der unteren Schnittkante – nur auf freiem schwarzem Rand.</span></div>
     </div>
     <div class="sym-demo"><img id="sym-demo" alt="Kartenausschnitt unten rechts"></div>`;
   const update = () => {
@@ -1612,7 +1612,7 @@ const ACTIONS = {
     if (!r) return;
     S.settings = r.settings;
     await loadCards(); refreshView();
-    toast(r.refreshed ? `Gespeichert – ${r.refreshed} Karte(n) mit Wasserzeichen aktualisiert` : 'Gespeichert', 'ok');
+    toast(r.refreshed ? `Gespeichert – Vorschau von ${r.refreshed} Karte(n) aktualisiert` : 'Gespeichert', 'ok');
   },
   'settings-save-upload': async () => {
     const r = await guard(() => api('PATCH', '/api/settings', { upload_defaults: { bleed_mode: $('#su-mode').value, fill_corners: $('#su-corners').checked, auto_rotate: $('#su-rotate').checked, watermark: $('#su-wm').checked ? 'auto' : 'off' } }), 'Gespeichert');

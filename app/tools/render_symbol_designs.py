@@ -41,13 +41,11 @@ def main(src: str, out: str) -> int:
             shape = f"_test_{did}"
             symbols.SHAPES[shape] = {"view": tuple(d["view"]), "ops": d["ops"]}
             symbols.render_mask.cache_clear()
-            h_mm = float(d.get("height_mm", 2.4))
+            h_mm = symbols.DEFAULT_HEIGHT_MM   # fester Platz: alle Designs gleich hoch
             vw, vh = d["view"]
             msgs = []
             if not 0.6 <= vw / vh <= 2.2:
                 msgs.append(f"FEHLER Seitenverhältnis {vw / vh:.2f} (erlaubt 0,6–2,2)")
-            if not 2.0 <= h_mm <= 3.0:
-                msgs.append(f"FEHLER height_mm {h_mm} (erlaubt 2,0–3,0)")
             m = np.asarray(symbols.render_mask(shape, 28))
             cov = (m > 128).mean()
             if not 0.2 <= cov <= 0.75:
@@ -60,10 +58,6 @@ def main(src: str, out: str) -> int:
             res = imaging.prepare(cp, {"bleed_mode": "mpc"}, symbol=prof)
             if not res.symbol:
                 msgs.append("FEHLER passt nicht in den Rand der Beispielkarte")
-            else:
-                got = (res.symbol[3] - res.symbol[1]) * res.image.height / (2100 / 88)
-                if got < h_mm * 0.95:
-                    msgs.append(f"WARNUNG im Rand auf {got:.2f} mm verkleinert (zu breit?)")
             errors += sum(x.startswith("FEHLER") for x in msgs)
             print(f"{did}: {d.get('name')} – " + ("; ".join(msgs) if msgs else "ok"))
 

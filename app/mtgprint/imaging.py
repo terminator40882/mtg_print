@@ -440,63 +440,24 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
         dev = np.abs(rgb[around].astype(np.int16) - np.array(color)).max(axis=1)
         if (rgb[around].max(axis=1) > WM_BLACK).mean() > WM_MAX_BG_DEV or (dev > WM_BG_TOL).mean() > WM_MAX_BG_DEV:
             return None  # Hintergrund nicht einfarbig schwarz (z.B. dunkles Bild, das bis in den Rand reicht)
-    # Platz für ein Symbol (symbols.py): freie schwarze Fläche im Rand rechts der Sammlerinfos,
-    # unterhalb der Rahmenkante, mit Abstand zur Schnittkante und zur runden Kartenecke
-    R0, R1 = top, y1 - max(2, round(0.006 * ch))
-    C0 = x0 + (left_end + gap if left_end else sw)
-    C1 = x1 - round(0.055 * cw)
-    free = ((a < WM_DARK) | paint) & ~keep
-    ys_ = top + ys
-    slot = {"free": free[R0:R1, C0:C1].copy(), "origin": (C0, R0), "size": (W, H), "card_px": (cw, ch),
-            "text_cy": float(ys_[0] + ys_[-1] + 1) / 2, "span": (int(x0 + bx0), int(x0 + bx1))}
-    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy(),
-            "slot": slot}
+    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy()}
 
 
-def symbol_box(wm: dict, profile: dict, card_w_mm: float = config.DEFAULT_CARD_W_MM,
-               card_h_mm: float = config.DEFAULT_CARD_H_MM) -> tuple | None:
-    """Wohin das Symbol kommt (Bildanteile x0, y0, x1, y1 in Originalausrichtung) oder None.
+SYM_DARK = 45        # Platz des Symbols: Luminanz darunter = schwarzer Rand …
+SYM_BLACK = 50       # … und kein Farbkanal heller (nicht dunkelblau/-rot)
+SYM_FREE = 0.99      # Anteil der Pixel, die so dunkel sein müssen
 
-    Das Symbol sitzt auf Höhe der entfernten Schrift, rechtsbündig dort, wo das Wasserzeichen
-    endete (bzw. mittig darauf), und nur auf freiem schwarzem Rand: Es berührt weder Rahmen,
-    Stärke/Widerstand-Box noch Sammlerinfos (≈ 0,15 mm Abstand) und hält Abstand zur Schnittkante.
-    Ist dort zu wenig Platz, wird es bis ``symbols.MIN_HEIGHT_MM`` verkleinert, sonst weggelassen.
-    """
-    slot = wm.get("slot") if wm else None
-    if not slot or not profile or not profile.get("shape"):
-        return None
-    free = slot["free"]
-    fh, fw = free.shape
-    ox, oy = slot["origin"]
-    W, H = slot["size"]
-    cw, ch = slot["card_px"]
-    px_mm = max(cw, ch) / max(card_w_mm, card_h_mm)   # unabhängig von der Ausrichtung
-    ratio = symbols.aspect(profile["shape"])
-    h = min(float(profile.get("height_mm", 2.4)) * px_mm, fh - 2)
-    h_min = symbols.MIN_HEIGHT_MM * px_mm
-    span0, span1 = slot["span"][0] - ox, slot["span"][1] - ox
-    while h >= h_min:
-        w = h * ratio
-        hw, hh = math.ceil(w) + 2, math.ceil(h) + 2       # samt 1 px Abstand ringsum
-        if hw <= fw and hh <= fh:
-            cy = slot["text_cy"] - oy
-            ty = int(round(min(max(cy - hh / 2, 0), fh - hh)))
-            lo, hi = max(0, span0 - hw // 2), min(fw - hw, span1 - hw + 1 + hw // 4)
-            xs = list(range(hi, lo - 1, -1))
-            if profile.get("align") == "center":
-                mid = (span0 + span1) / 2 - hw / 2
-                xs.sort(key=lambda x: abs(x - mid))
-            for dy in (0, -1, 1, -2, 2, -3, 3):
-                y = ty + dy
-                if y < 0 or y + hh > fh:
-                    continue
-                for x in xs:
-                    if free[y:y + hh, x:x + hw].all():
-                        X0 = ox + x + (hw - w) / 2
-                        Y0 = oy + y + (hh - h) / 2
-                        return (X0 / W, Y0 / H, (X0 + w) / W, (Y0 + h) / H)
-        h *= 0.9
-    return None
+
+def _slot_free(im: Image.Image, box: tuple, margin: tuple) -> bool:
+    """Ist der Platz (Bildanteile, samt Rand ``margin``) freier schwarzer Kartenrand?"""
+    w, h = im.size
+    x0, y0 = math.floor((box[0] - margin[0]) * w), math.floor((box[1] - margin[1]) * h)
+    x1, y1 = math.ceil((box[2] + margin[0]) * w), math.ceil((box[3] + margin[1]) * h)
+    if x0 < 0 or y0 < 0 or x1 > w or y1 > h or x1 <= x0 or y1 <= y0:
+        return False
+    a = np.asarray(im.crop((x0, y0, x1, y1)).convert("RGB")).astype(np.int16)
+    lum = a.mean(axis=2)
+    return (lum < SYM_DARK).mean() >= SYM_FREE and (a.max(axis=2) < SYM_BLACK).mean() >= SYM_FREE
 
 
 def _draw_symbol(im: Image.Image, box: tuple, profile: dict, rotation: int) -> Image.Image:
@@ -645,10 +606,19 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     if wm:
         im = _blackout(im, wm, rotation)
         wm_box = _rotate_box(wm["box"], rotation)
-        sb = symbol_box(wm, symbol, card_w_mm, card_h_mm) if symbol else None
-        if sb:
+    if symbol:
+        # fester Platz unten rechts in Leserichtung der Karte (= Originalausrichtung des Bildes);
+        # Kartenmaße je Achse nach dem Seitenverhältnis (quer liegende Karten: Breite = 88 mm)
+        turned = rotation in (90, 270)
+        fw_mm, fh_mm = (card_h_mm, card_w_mm) if im.width > im.height else (card_w_mm, card_h_mm)
+        fxo, fyo = (fy, fx) if turned else (fx, fy)
+        cwo, cho = (fh_mm, fw_mm) if turned else (fw_mm, fh_mm)
+        sb = symbols.slot_box(symbol, fxo, fyo, cwo, cho)
+        rb = _rotate_box(sb, rotation)
+        m = symbols.SLOT_MARGIN_MM
+        if _slot_free(im, rb, (m * (1 - 2 * fx) / fw_mm, m * (1 - 2 * fy) / fh_mm)):
             im = _draw_symbol(im, sb, symbol, rotation)
-            sym_box = _rotate_box(sb, rotation)
+            sym_box = rb
 
     synthetic = False
     if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
@@ -718,11 +688,12 @@ def _is_srgb(icc: bytes | None) -> bool:
         return False
 
 
-def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float, card_h_mm: float):
+def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float, card_h_mm: float,
+                 symbol: dict | None = None):
     """Original-JPEG unverändert einbetten, wenn keine Bearbeitung nötig ist
     (schnell und ohne erneute JPEG-Kompression)."""
-    if int(card.get("rotation", 0)) % 360 or card.get("bleed_mode") == "none":
-        return None
+    if symbol or int(card.get("rotation", 0)) % 360 or card.get("bleed_mode") == "none":
+        return None  # Symbol: jede Karte wird ggf. verändert
     with Image.open(path) as im:
         if im.format != "JPEG" or im.mode not in ("RGB", "L"):
             return None
@@ -750,7 +721,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
 
     Bevorzugt einen Dateipfad: reportlab erkennt Duplikate dann am Pfad statt jedes
     Bild bei jedem Einsatz komplett zu dekodieren und zu hashen."""
-    pt = _passthrough(path, card, max_dpi, card_w_mm, card_h_mm)
+    pt = _passthrough(path, card, max_dpi, card_w_mm, card_h_mm, symbol)
     if pt:
         return pt
     st = path.stat()

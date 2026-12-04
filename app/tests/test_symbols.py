@@ -21,8 +21,10 @@ def test_profiles():
     assert symbols.get_profile(None) is None
     assert symbols.get_profile({"profile": "none"}) is None
     assert symbols.get_profile({"profile": "gibtsnicht"}) is None
-    assert GOBLIN["shape"] == "goblin" and GOBLIN["height_mm"] == symbols.PROFILES["goblin"]["height_mm"]
+    assert GOBLIN["shape"] == "goblin" and GOBLIN["height_mm"] == symbols.DEFAULT_HEIGHT_MM
     assert symbols.get_profile({"profile": "goblin", "height_mm": 99})["height_mm"] == symbols.SIZE_RANGE_MM[1]
+    # alle Profile haben dieselbe Standardhöhe (fester Platz)
+    assert {symbols.get_profile({"profile": k})["height_mm"] for k, v in symbols.PROFILES.items() if v.get("shape")} == {1.8}
 
 
 @pytest.mark.parametrize("height", [12, 28, 120])
@@ -64,32 +66,50 @@ def test_symbol_replaces_watermark(tmp_path):
     assert np.asarray(out.image.convert("L"))[COLLECTOR[1]:COLLECTOR[3], COLLECTOR[0]:COLLECTOR[2]].max() > 200
 
 
-def test_no_symbol_without_watermark_or_profile(tmp_path):
-    p = _save(_card(watermark=False), tmp_path / "c.png")
-    assert imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=GOBLIN).symbol is None
-    p2 = _save(_card(), tmp_path / "d.png")
-    assert imaging.prepare(p2, {"bleed_mode": "mpc"}).symbol is None
-    assert imaging.prepare(p2, {"bleed_mode": "mpc", "watermark": "off"}, symbol=GOBLIN).symbol is None
-
-
-def test_symbol_avoids_power_toughness_box(tmp_path):
-    im = _card()
-    pt = (640, 990, 760, 1040)   # Stärke/Widerstand-Box ragt rechts in den Rand, über dem Wasserzeichen
-    ImageDraw.Draw(im).rectangle(pt, fill=(220, 210, 190))
-    p = _save(im, tmp_path / "c.png")
-    out = imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=GOBLIN)
-    assert out.symbol
+def _mm_box(out):
+    """Symbol-Box in mm ab rechter / unterer Schnittkante: (rechts, unten, Breite, Höhe)."""
+    w, h = out.image.size
     x0, y0, x1, y1 = _px(out.symbol, out.image.size)
-    assert x1 < pt[0] or y0 > pt[3] or x0 > pt[2]            # keine Überschneidung
-    assert np.asarray(out.image)[pt[1] + 5:pt[3] - 2, pt[0] + 2:pt[2] - 2].min() > 150  # Box unverändert
+    mm = w * (1 - 2 * out.fx) / 63
+    return ((w - w * out.fx - x1) / mm, (h - h * out.fy - y1) / mm, (x1 - x0) / mm, (y1 - y0) / mm)
 
 
-def test_symbol_shrinks_or_is_skipped_on_narrow_border(tmp_path):
-    big = symbols.get_profile({"profile": "goblin", "height_mm": 4.0})
-    p = _save(_card(), tmp_path / "c.png")
-    out = imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=big)
-    _, y0, _, y1 = _px(out.symbol, out.image.size)
-    assert y0 > FRAME_BOTTOM and y1 < H - B
+def test_symbol_on_every_card_at_the_same_place(tmp_path):
+    """Fester Platz: mit und ohne Wasserzeichen, gleiche Position und Größe."""
+    a = imaging.prepare(_save(_card(), tmp_path / "a.png"), {"bleed_mode": "mpc"}, symbol=GOBLIN)
+    b = imaging.prepare(_save(_card(watermark=False), tmp_path / "b.png"), {"bleed_mode": "mpc"}, symbol=GOBLIN)
+    assert a.symbol and b.symbol and a.symbol == b.symbol
+    r, btm, w, h = _mm_box(a)
+    assert abs(r - symbols.SLOT_RIGHT_MM) < 0.1 and abs(btm - symbols.SLOT_BOTTOM_MM) < 0.1
+    assert abs(h - symbols.DEFAULT_HEIGHT_MM) < 0.1
+
+
+def test_text_on_the_slot_is_never_painted_over(tmp_path):
+    """Steht (nicht geschwärzte) Schrift auf dem Platz, entfällt das Symbol."""
+    im = _card(watermark=False)
+    ImageDraw.Draw(im).rectangle((700, 1060, 745, 1070), fill=(220, 220, 220))
+    out = imaging.prepare(_save(im, tmp_path / "c.png"), {"bleed_mode": "mpc", "watermark": "off"}, symbol=GOBLIN)
+    assert out.symbol is None and np.asarray(out.image.convert("L"))[1062:1068, 705:740].min() > 200
+
+
+@pytest.mark.parametrize("kw", [{"border": (255, 255, 255)}, {"border": (40, 60, 120)}, {"art_to_edge": True}])
+def test_no_symbol_without_black_border(tmp_path, kw):
+    out = imaging.prepare(_save(_card(watermark=False, **kw), tmp_path / "c.png"), {"bleed_mode": "mpc"}, symbol=GOBLIN)
+    assert out.symbol is None
+
+
+def test_no_symbol_without_profile(tmp_path):
+    assert imaging.prepare(_save(_card(), tmp_path / "d.png"), {"bleed_mode": "mpc"}).symbol is None
+
+
+def test_symbol_never_touches_power_toughness_box(tmp_path):
+    for bottom, expect in ((1040, True), (1070, False)):   # Box endet 3,9 mm bzw. 1,3 mm über der Kante
+        im = _card()
+        pt = (640, 990, 760, bottom)
+        ImageDraw.Draw(im).rectangle(pt, fill=(220, 210, 190))
+        out = imaging.prepare(_save(im, tmp_path / f"c{bottom}.png"), {"bleed_mode": "mpc"}, symbol=GOBLIN)
+        assert bool(out.symbol) is expect
+        assert np.asarray(out.image)[pt[1] + 5:pt[3] - 2, pt[0] + 2:pt[2] - 2].min() > 150  # Box unverändert
 
 
 def test_rotated_180_gets_symbol_at_same_place(tmp_path):
