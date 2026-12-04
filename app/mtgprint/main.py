@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -101,6 +102,8 @@ def info():
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
         "presets": {k: v for k, v in PRESETS.items()},
+        "paper_presets": {k: v["label"] for k, v in PRESETS.items()},
+        "qualities": storage.QUALITIES,
         "card_default": [config.DEFAULT_CARD_W_MM, config.DEFAULT_CARD_H_MM],
         "calibration_ref": calibration.REF,
     }
@@ -608,7 +611,7 @@ def _project_out(p: dict) -> dict:
     out = dict(p)
     out["layout"] = storage.effective_layout(p["layout"], s)
     out["geometry"] = _geometry(p["layout"], s)
-    mg = geometry(apply_spacing(p["layout"], "max"))
+    mg = geometry(apply_spacing(storage.profile_layout(p["layout"], s), "max"))
     out["max_gap"] = {"x": mg["gap_x"], "y": mg["gap_y"]}  # für die Anzeige im Umschalter
     return out
 
@@ -917,8 +920,103 @@ def printer_cancel_all(printer_id: str = Query("", alias="printer")):
 
 
 # ---------------------------------------------------------------------------
+# Druckprofile (Drucker + Abstand + Papier + Kalibrierung + Bildqualität)
+# ---------------------------------------------------------------------------
+def _find_print_profile(s: dict, pp_id: str) -> dict:
+    p = next((x for x in s["print_profiles"] if x["id"] == pp_id), None)
+    if not p:
+        raise KeyError(pp_id)
+    return p
+
+
+def _calib_for(s: dict, printer: str, paper: str) -> str:
+    """Passendes Kalibrierprofil nach einem Druckerwechsel: zuerst eins für dieses Papier,
+    sonst das zuletzt aktive des Druckers, sonst unkalibriert."""
+    lay = PRESETS[paper]["layout"]
+    key = paper_key(lay)
+    own = [c for c in s["profiles"] if c["id"] != "default" and c.get("printer", "inkjet") == printer]
+    match = next((c for c in own if c.get("paper") == key), None)
+    if match:
+        return match["id"]
+    active = s["active_profile"].get(printer, "default")
+    return active if any(c["id"] == active for c in own) else "default"
+
+
+@app.post("/api/print-profiles")
+def print_profile_new(payload: dict = Body(default={})):
+    s = storage.get_settings()
+    base = _find_print_profile(s, payload.get("copy_from") or s["active_print_profile"])
+    p = {**base, "id": "pp-" + uuid.uuid4().hex[:8]}
+    p["name"] = str(payload.get("name") or "").strip()[:80] or f"{base['name']} (Kopie)"
+    s["print_profiles"].append(p)
+    s["active_print_profile"] = p["id"]
+    return storage.save_settings(storage.sanitize(s))
+
+
+@app.put("/api/print-profiles/{pp_id}")
+def print_profile_update(pp_id: str, payload: dict = Body(...)):
+    s = storage.get_settings()
+    p = _find_print_profile(s, pp_id)
+    if "name" in payload:
+        p["name"] = str(payload["name"]).strip()[:80] or p["name"]
+    if "spacing" in payload:
+        if payload["spacing"] not in SPACING_MODES:
+            raise ValueError("Unbekannter Abstand")
+        p["spacing"] = payload["spacing"]
+    if "paper" in payload:
+        if payload["paper"] not in PRESETS:
+            raise ValueError("Unbekanntes Papier")
+        p["paper"] = payload["paper"]
+    if "quality" in payload:
+        if payload["quality"] not in storage.QUALITIES:
+            raise ValueError("Unbekannte Bildqualität")
+        p["quality"] = payload["quality"]
+    if "mode" in payload:
+        if payload["mode"] not in config.MODES:
+            raise ValueError("Unbekannter Drucker")
+        if payload["mode"] != p["mode"]:
+            p["mode"] = payload["mode"]
+            if "calibration" not in payload:
+                p["calibration"] = _calib_for(s, config.MODES[p["mode"]], p["paper"])
+    if "calibration" in payload:
+        cal = next((c for c in s["profiles"] if c["id"] == payload["calibration"]), None)
+        if not cal:
+            raise KeyError(payload["calibration"])
+        if not _profile_belongs(cal, config.MODES[p["mode"]]):
+            raise ValueError(f"Das Kalibrierprofil „{cal['name']}“ gehört zu einem anderen Drucker")
+        p["calibration"] = cal["id"]
+    return storage.save_settings(storage.sanitize(s))
+
+
+@app.delete("/api/print-profiles/{pp_id}")
+def print_profile_delete(pp_id: str):
+    s = storage.get_settings()
+    _find_print_profile(s, pp_id)
+    if len(s["print_profiles"]) <= 1:
+        raise ValueError("Das letzte Druckprofil kann nicht gelöscht werden")
+    s["print_profiles"] = [p for p in s["print_profiles"] if p["id"] != pp_id]
+    return storage.save_settings(storage.sanitize(s))
+
+
+@app.post("/api/print-profiles/active")
+def print_profile_activate(payload: dict = Body(...)):
+    s = storage.get_settings()
+    s["active_print_profile"] = _find_print_profile(s, payload.get("id"))["id"]
+    return storage.save_settings(storage.sanitize(s))
+
+
+# ---------------------------------------------------------------------------
 # Kalibrierung
 # ---------------------------------------------------------------------------
+def _use_calibration(s: dict, pid: str, calib_id: str) -> None:
+    """Kalibrierprofil für den Drucker aktivieren – im aktiven Druckprofil, wenn es diesen
+    Drucker benutzt (sonst als zuletzt aktives Profil des Druckers gemerkt)."""
+    s["active_profile"][pid] = calib_id
+    act = storage.active_print_profile(s)
+    if config.MODES[act["mode"]] == pid:
+        act["calibration"] = calib_id
+
+
 def _profile_belongs(p: dict, pid: str) -> bool:
     return p["id"] == "default" or p.get("printer", "inkjet") == pid
 
@@ -947,8 +1045,8 @@ def calibration_new(payload: dict = Body(default={})):
     p["printer"] = pid
     s["profiles"].append(p)
     if payload.get("activate", True):
-        s["active_profile"][pid] = p["id"]
-    storage.save_settings(s)
+        _use_calibration(s, pid, p["id"])
+    storage.save_settings(storage.sanitize(s))
     return p
 
 
@@ -984,7 +1082,7 @@ def calibration_delete(prof_id: str):
     for pid, active in s["active_profile"].items():
         if active == prof_id:
             s["active_profile"][pid] = "default"
-    storage.save_settings(s)
+    storage.save_settings(storage.sanitize(s))  # Druckprofile mit diesem Profil -> unkalibriert
     return {"ok": True}
 
 
@@ -997,8 +1095,8 @@ def calibration_active(payload: dict = Body(...)):
         raise KeyError(payload.get("id"))
     if not _profile_belongs(prof, pid):
         raise ValueError(f"Das Profil „{prof['name']}“ gehört zu einem anderen Drucker")
-    s["active_profile"][pid] = prof["id"]
-    storage.save_settings(s)
+    _use_calibration(s, pid, prof["id"])
+    storage.save_settings(storage.sanitize(s))
     return {"printer": pid, "active": prof["id"]}
 
 

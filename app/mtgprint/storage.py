@@ -11,7 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import calibration, config, symbols
-from .layout import DEFAULT_LAYOUT, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
+from .layout import DEFAULT_LAYOUT, PRESETS, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
 # Für Lesen-Ändern-Schreiben der Kartenbibliothek (cards.json): parallele Uploads/Importe
@@ -42,11 +42,14 @@ BUILTIN_SETTINGS = {
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
     # Symbol unten rechts im schwarzen Rand (wo das Wasserzeichen geschwärzt wurde), global
     "symbol": {"profile": symbols.DEFAULT_PROFILE, "height_mm": None},
-    "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (schmal), global
+    "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (Die Cutter); kommt aus dem aktiven Druckprofil
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
     "ui": {},                   # Browser-Einstellungen (Zoom, Schnittlinien, Bleed) als Rückfallwert
     "last_project": None,
+    # Druckprofile (Drucker + Abstand + Papier + Kalibrierung + Qualität); leer = aus mode/spacing ableiten
+    "print_profiles": [],
+    "active_print_profile": None,
 }
 
 
@@ -89,7 +92,7 @@ def _migrate(s: dict) -> dict:
             prof.setdefault("printer", "inkjet")
     if isinstance(s.get("spacing"), dict):  # früher: zwei frei einstellbare Abstände A/B
         s["spacing"] = "max" if s["spacing"].get("active") == "b" else "seamless"
-    if s.get("spacing") == "guides":  # früherer Name des Modus "Schmal" (mit Hilfslinien)
+    if s.get("spacing") == "guides":  # früherer Name des Modus "Die Cutter" (mit Hilfslinien)
         s["spacing"] = "narrow"
     return s
 
@@ -116,7 +119,102 @@ def _sanitize(s: dict) -> dict:
     h = sym.get("height_mm")
     sym["height_mm"] = (max(symbols.SIZE_RANGE_MM[0], min(float(h), symbols.SIZE_RANGE_MM[1]))
                         if isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 else None)
+    _sync_print_profiles(s)
     return s
+
+
+# ---------------------------------------------------------------------------
+# Druckprofile: Drucker (Modus) + Abstand + Papier + Kalibrierung + Bildqualität
+# ---------------------------------------------------------------------------
+# Felder, die das Papier-Preset eines Druckprofils im Projekt-Layout festlegt
+PAPER_PRESET_KEYS = ("paper", "borderless", "rotate_cards", "cols", "rows")
+QUALITIES = {"high": "1200 DPI (Standard)", "original": "Original (verlustfrei, große PDFs)",
+             "standard": "600 DPI (kleinere PDFs)"}
+MIGRATED_PROFILE_ID = "pp-default"
+
+
+def print_profile_name(p: dict) -> str:
+    """Vorschlagsname, z.B. „Inkjet · Nahtlos · A4“."""
+    printer = config.printer_cfg(config.MODES.get(p.get("mode"), config.DEFAULT_PRINTER))["label"]
+    paper = PRESETS.get(p.get("paper"), PRESETS["a4"])["label"].split(" · ")[0]
+    return f"{printer} · {SPACING_MODES.get(p.get('spacing'), '')} · {paper}"
+
+
+def _calib_ok(s: dict, calib_id, printer: str) -> bool:
+    return any(c["id"] == calib_id and (c["id"] == "default" or c.get("printer", "inkjet") == printer)
+               for c in s["profiles"])
+
+
+def _paper_preset_of(layout: dict | None) -> str:
+    lay = layout or {}
+    for key, pr in PRESETS.items():
+        pl = pr["layout"]
+        if pl["paper"] == lay.get("paper") and bool(pl["borderless"]) == bool(lay.get("borderless")):
+            return key
+    return "a4"
+
+
+def _last_project_layout(s: dict) -> dict | None:
+    pid = s.get("last_project")
+    try:
+        return json.loads(_project_path(pid).read_text(encoding="utf-8")).get("layout") if pid else None
+    except (KeyError, OSError, ValueError):
+        return None
+
+
+def _sync_print_profiles(s: dict) -> None:
+    """Druckprofile prüfen (ältere Einstellungen: eins aus Modus/Abstand/Kalibrierung anlegen) und
+    Modus, Abstand und aktive Kalibrierung aus dem aktiven Druckprofil ableiten."""
+    raw = s.get("print_profiles") if isinstance(s.get("print_profiles"), list) else []
+    profiles, seen = [], set()
+    for p in raw:
+        if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"] and p["id"] not in seen:
+            seen.add(p["id"])
+            profiles.append(p)
+    if not profiles:
+        pid = config.MODES.get(s["mode"], config.DEFAULT_PRINTER)
+        p = {"id": MIGRATED_PROFILE_ID, "mode": s["mode"], "spacing": s["spacing"],
+             "paper": _paper_preset_of(_last_project_layout(s)),
+             "calibration": s["active_profile"].get(pid, "default"), "quality": "high"}
+        p["name"] = print_profile_name(p)
+        profiles.append(p)
+    for p in profiles:
+        if p.get("mode") not in config.MODES:
+            p["mode"] = "normal"
+        if p.get("spacing") not in SPACING_MODES:
+            p["spacing"] = "seamless"
+        if p.get("paper") not in PRESETS:
+            p["paper"] = "a4"
+        if p.get("quality") not in QUALITIES:
+            p["quality"] = "high"
+        if not _calib_ok(s, p.get("calibration"), config.MODES[p["mode"]]):
+            p["calibration"] = "default"
+        p["name"] = str(p.get("name") or "").strip()[:80] or print_profile_name(p)
+    s["print_profiles"] = profiles
+    if s.get("active_print_profile") not in {p["id"] for p in profiles}:
+        s["active_print_profile"] = profiles[0]["id"]
+    act = active_print_profile(s)
+    s["mode"], s["spacing"] = act["mode"], act["spacing"]
+    s["active_profile"][config.MODES[act["mode"]]] = act["calibration"]
+
+
+def active_print_profile(s: dict | None = None) -> dict:
+    s = s or get_settings()
+    return next(p for p in s["print_profiles"] if p["id"] == s["active_print_profile"])
+
+
+def profile_layout(layout: dict | None, s: dict | None = None) -> dict:
+    """Projekt-Layout mit Papier und Bildqualität des aktiven Druckprofils (ohne Abstand)."""
+    s = s or get_settings()
+    p = active_print_profile(s)
+    preset = PRESETS[p["paper"]]["layout"]
+    out = normalize_layout(layout)
+    out.update({k: preset[k] for k in PAPER_PRESET_KEYS})
+    out["quality"] = p["quality"]
+    return normalize_layout(out)
+
+
+sanitize = _sanitize  # öffentlich: geänderte Einstellungen prüfen + Druckprofil ableiten
 
 
 def _read(path: Path, default):
@@ -172,11 +270,14 @@ def update_settings(patch: dict) -> dict:
             if k == "default_layout":
                 s[k] = normalize_layout({**s[k], **v})
             elif k == "mode":
-                if v in config.MODES:  # ungültige Werte ignorieren
-                    s[k] = v
+                # Druckmodus/Abstand gehören zum aktiven Druckprofil (ungültige Werte ignorieren)
+                act = active_print_profile(s)
+                if v in config.MODES and v != act["mode"]:
+                    act["mode"] = v
+                    act["calibration"] = s["active_profile"].get(config.MODES[v], "default")
             elif k == "spacing":
-                if v in SPACING_MODES:  # ungültige Werte ignorieren
-                    s[k] = v
+                if v in SPACING_MODES:
+                    active_print_profile(s)["spacing"] = v
             elif isinstance(DEFAULT_SETTINGS[k], dict) and isinstance(v, dict):
                 s[k].update(v)
             else:
@@ -197,8 +298,9 @@ def spacing_mode(s: dict | None = None) -> str:
 
 
 def effective_layout(layout: dict | None, s: dict | None = None) -> dict:
-    """Projekt-Layout mit dem globalen Kartenabstand (Navbar-Umschalter)."""
-    return apply_spacing(layout, spacing_mode(s))
+    """Projekt-Layout mit Papier, Qualität und Kartenabstand des aktiven Druckprofils."""
+    s = s or get_settings()
+    return apply_spacing(profile_layout(layout, s), spacing_mode(s))
 
 
 def get_profile(profile_id: str | None, printer: str | None = None) -> dict | None:

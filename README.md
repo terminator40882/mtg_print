@@ -11,7 +11,9 @@ mit **Photo Paper Plus Glossy II** und hoher Druckqualität.
   Ungenauigkeiten beim äußeren Schnitt erzeugen so keinen weißen Blitzer.
 - Druck **treiberlos** (IPP Everywhere / AirPrint) direkt aus der Web-Oberfläche,
   Drucker-IPs kommen aus der `.env`. Zwei Drucker: **Inkjet** (Canon G650, normales Drucken)
-  und **Laserdrucker** (Folieren) – umschaltbar oben in der Navbar.
+  und **Laserdrucker** (Folieren).
+- **Druckprofile** (Drucker + Abstand + Papier + Kalibrierung + Bildqualität), in der Navbar
+  per Dropdown umschaltbar.
 - Eingebaute **Kalibrierung** (Versatz + Maßstab je Achse) mit Messseite und Probeschnitt.
 
 ## Schnellstart
@@ -64,25 +66,40 @@ Alle Druckoptionen lassen sich zusätzlich in der Oberfläche unter **Drucker** 
 (je Drucker getrennt gespeichert); dort werden auch die tatsächlich vom Drucker gemeldeten
 Papiertypen angezeigt.
 
-## Navbar: Druckmodus und Abstand
+## Druckprofile (Navbar und Reiter „Drucker“)
 
-**Druckmodus – Normal / Folieren:** *Normal* druckt auf dem **Inkjet**, *Folieren* auf dem
-**Laserdrucker**. Umschaltbar in der Navbar, oben im Reiter *Drucker* und direkt im Druckdialog
-(dort bleiben Seitenauswahl und Kopien beim Wechsel erhalten). Der Modus bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
-Kalibrierseite, Probeschnitt, Reiter *Drucker* (Status, Optionen, Aufträge, Diagnose) und
-Reiter *Kalibrierung*. Jeder Drucker hat **eigene Kalibrierprofile** und ein eigenes aktives
-Profil – den Laserdrucker also genauso kalibrieren wie den Inkjet (im Modus *Folieren*).
-Im Folieren-Modus ist der Umschalter gelb und die Navbar gelb unterstrichen.
+Ein **Druckprofil** bündelt alles, was festlegt, *wie* gedruckt wird:
 
-**Abstand – Nahtlos / Maximaler Abstand / Schmal:** gilt **global für alle Projekte**
-(Vorschau, PDF, Druck, Probeschnitt).
+| Feld | Werte |
+|---|---|
+| **Drucker** | *Normal* → **Inkjet**, *Folieren* → **Laserdrucker** |
+| **Abstand** | *Nahtlos* / *Maximaler Abstand* / *Die Cutter* (siehe unten) |
+| **Papier** | A4 · 9 Karten / 13×18 randlos · 4 Karten / 13×18 mit Rand · 2 Karten quer |
+| **Kalibrierung** | ein Kalibrierprofil des gewählten Druckers (oder unkalibriert) |
+| **Bildqualität** | **1200 DPI (Standard)** / Original (verlustfrei, große PDFs) / 600 DPI (kleinere PDFs) |
+
+Angelegt, umbenannt, gelöscht und bearbeitet werden Druckprofile oben im Reiter *Drucker*
+(„Neu“ kopiert das aktuelle Profil, jede Änderung wird sofort gespeichert). In der **Navbar**
+steht nur das aktive Druckprofil als Dropdown – ein Wechsel gilt sofort für alle Projekte
+(Vorschau, PDF, Druck, Probeschnitt); die Seiten werden bei geändertem Raster neu umgebrochen.
+Auch im Druckdialog lässt sich das Profil wechseln (Seitenauswahl und Kopien bleiben erhalten).
+Ist ein Folieren-Profil aktiv, ist die Navbar gelb unterstrichen. Stimmt mit dem Drucker etwas
+nicht (offline, Queue nicht bereit, Tinte/Toner niedrig), zeigt der Reiter *Drucker* einen Punkt.
+
+Der Drucker des Profils bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
+Kalibrierseite, Probeschnitt und Reiter *Drucker* (Status, Optionen, Aufträge, Diagnose,
+Kalibrierung). Jeder Drucker hat **eigene Kalibrierprofile** – den Laserdrucker also genauso
+kalibrieren wie den Inkjet (mit einem Folieren-Druckprofil). Bestehende Installationen bekommen
+beim ersten Start automatisch ein Druckprofil aus den bisherigen Einstellungen.
+
+**Abstand – Nahtlos / Maximaler Abstand / Die Cutter:**
 
 - *Nahtlos*: Karten stoßen aneinander (A4: 8 Schnitte).
 - *Maximaler Abstand*: Das Blatt wird in Spalten × Zeilen **gleich große Felder** geteilt, jede
   Karte sitzt mittig in ihrem Feld – schneidet man das Blatt gleichmäßig, hat jede Karte rundum
   gleich viel Platz. A4 3 × 3: Felder 70 × 99 mm, zwischen den Karten 7 / 11 mm, zum Blattrand
   3,5 / 5,5 mm. Die Kartenzahl pro Seite bleibt gleich.
-- *Schmal*: Nur **0,4 mm Bleed** pro Seite (auch an den Außenkanten), **2,4 mm** waagerecht
+- *Die Cutter*: Nur **0,4 mm Bleed** pro Seite (auch an den Außenkanten), **2,4 mm** waagerecht
   (1,6 mm weiß zwischen den Bildern) und **9,6 mm** senkrecht zwischen den Karten, **3 × 3 Karten**
   auf A4. Das Raster sitzt 0,4 mm über der senkrechten Mitte (6,5 mm Rand oben, 7,3 mm unten).
   Der Bleed läuft **um die runden Kartenecken herum**: Bild samt Bleed hat abgerundete Ecken mit
@@ -98,7 +115,7 @@ Karten in den nicht bedruckbaren Rand reichen.
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
 Konfiguration als JSON (Standard-Layout, Upload-Standard, Druckoptionen und Kalibrierprofile
-beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Symbol-Profil, Ansicht) – zum Kopieren
+beider Drucker, Druckprofile, Symbol-Profil, Ansicht) – zum Kopieren
 oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
 `_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
 Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
@@ -236,25 +253,25 @@ duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit 
 Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
 nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.
 
-**Nur relevante Einstellungen:** Selten gebrauchte Optionen (Kartengröße, Raster, Bleed, Versatz,
-Schnittmarken-Details, weitere Druckeroptionen …) liegen eingeklappt unter *Erweitert* bzw.
-*Weitere Optionen*; der Zustand wird gemerkt. Felder, die gerade nicht greifen, werden
-ausgeblendet (z.B. „Randlos“ nur bei 13×18, Marken-Details nur mit Schnittmarken).
+**Nur relevante Einstellungen:** Papier, Raster, Abstand und Bildqualität kommen aus dem
+Druckprofil und tauchen im Projekt-Layout nicht mehr auf. Selten gebrauchte Optionen
+(Kartengröße, Bleed, Versatz, Schnittmarken-Details, weitere Druckeroptionen …) liegen
+eingeklappt unter *Erweitert* bzw. *Weitere Optionen*; der Zustand wird gemerkt.
+Marken-Details erscheinen nur, wenn Schnittmarken gedruckt werden.
 
 **Einzelne Karten nachdrucken:** Neues Projekt oder „Duplizieren“, nur die benötigten Slots
 belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
 Option „Auswahl“ automatisch).
 
-**Layout-Optionen pro Projekt:** Kartengröße, Spalten/Zeilen, Abstand zwischen Karten
-(0 = 8 Schnitte; > 0 = Sicherheitsabstand mit Bleed gefüllt), Außen-Bleed, Raster-Versatz,
-Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für Schneidemaschinen),
-Seitenbeschriftung, Bildqualität.
+**Layout-Optionen pro Projekt:** Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für
+Schneidemaschinen), Kartengröße, Außen-Bleed, künstlicher Bleed, Raster-Versatz,
+Seitenbeschriftung. Papier, Raster, Abstand und Bildqualität legt das Druckprofil fest.
 
 ## 13 × 18 cm Fotopapier
 
-13 × 18 cm entspricht 5 × 7″ (127 × 178 mm). Im Layout-Panel gibt es dafür Voreinstellungen:
+13 × 18 cm entspricht 5 × 7″ (127 × 178 mm). Im Druckprofil (Feld *Papier*) gibt es dafür:
 
-| Voreinstellung | Karten | Hinweise |
+| Papier | Karten | Hinweise |
 |---|---|---|
 | **13×18 randlos** | 4 (2 × 2, hochkant) | Nur 0,5 mm Papier pro Seite übrig – der Bleed läuft über die Blattkante. Schnittmarken sitzen als kurze weiße/schwarze Striche direkt am Blattrand; meist reichen die 2 Schnitte in der Mitte plus Kanten nachschneiden. |
 | **13×18 mit Rand** | 2 (quer, 90° gedreht) | Funktioniert ohne Randlosdruck, Karten liegen sicher im bedruckbaren Bereich. |
@@ -265,19 +282,22 @@ Meldung ab, statt still mit Rand zu drucken (dann würden die Außenkarten abges
 
 **Wichtig bei randlos:** Canon-Drucker vergrößern beim Randlosdruck oft minimal (Überdruck
 über die Kante). Deshalb für „13×18 randlos“ ein **eigenes Kalibrierprofil** anlegen: Im Reiter
-Kalibrierung Papier „13×18 randlos“ wählen, Kalibrierseite drucken (Messlinien 15 mm vom Rand),
-messen, übernehmen. Der Maßstab-Ausgleich korrigiert die Vergrößerung. Beim Drucken wird das
-zum Papier passende Profil automatisch vorgewählt.
+*Drucker* unter Kalibrierung Papier „13×18 randlos“ wählen, Kalibrierseite drucken (Messlinien
+15 mm vom Rand), messen, übernehmen. Der Maßstab-Ausgleich korrigiert die Vergrößerung. Am
+besten ein eigenes Druckprofil „13×18 randlos“ mit diesem Kalibrierprofil anlegen.
 
-## Kalibrierung (Reiter „Kalibrierung“)
+## Kalibrierung (Reiter „Drucker“)
 
-Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus:
+Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus (Abschnitt
+*Kalibrierung* unten im Reiter *Drucker*, für den Drucker des aktiven Druckprofils):
 
 1. **Neues Profil** anlegen (z.B. „Glossy II“) – verschiedene Papiere können sich unterschiedlich verhalten.
 2. **Kalibrierseite drucken** (gleiches Papier!).
 3. Mit einem Stahllineal von der **linken** Papierkante zur Mitte der Linien **A** und **B**,
    von der **oberen** Kante zu **C** und **D** messen und eintragen → *Berechnen* → *Übernehmen*.
    Die App berechnet Versatz und Maßstab je Achse und korrigiert ab dann jede Seite.
+   Neue bzw. übernommene Profile werden automatisch im aktiven Druckprofil verwendet; sonst
+   *Für dieses Druckprofil verwenden* oder oben im Druckprofil auswählen.
 4. Erneut drucken und messen verfeinert das Ergebnis (die Messung wird mit der aktiven
    Korrektur verrechnet). Feinjustage per ±-Buttons ist ebenfalls möglich.
 5. **Rand prüfen:** Die Messlinien und die vier Skalen „Rand (mm)“ (je eine pro Kante, Striche

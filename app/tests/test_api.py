@@ -35,8 +35,10 @@ def test_upload_place_pdf_flow():
         cid = r.json()["added"][0]
         card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
         assert card["suggested_mode"] == "none" and card["synthetic_bleed"]
-        # Layout ändern -> Seiten werden umgebrochen
-        p = c.put(f"/api/projects/{pid}", json={"layout": {"cols": 2, "rows": 2}}).json()
+        # Papier im Druckprofil ändern -> Seiten werden umgebrochen (13×18 randlos: 2 × 2)
+        pp = c.get("/api/settings").json()["active_print_profile"]
+        c.put(f"/api/print-profiles/{pp}", json={"paper": "13x18-borderless"})
+        p = c.get(f"/api/projects/{pid}").json()
         assert len(p["pages"]) == 3 and len(p["pages"][0]) == 4
         r = c.post(f"/api/projects/{pid}/pdf", json={"pages": "1-2"})
         assert r.status_code == 200 and r.json()["pages"] == 2

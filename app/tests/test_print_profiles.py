@@ -1,0 +1,72 @@
+"""Druckprofile: Drucker + Abstand + Papier + Kalibrierung + Bildqualität."""
+import json
+
+from fastapi.testclient import TestClient
+
+from mtgprint import config, storage
+from mtgprint.main import app
+
+
+def test_migration_creates_profile_from_old_settings():
+    config.SETTINGS_FILE.write_text(json.dumps({
+        "mode": "foil", "spacing": "narrow",
+        "profiles": [{"id": "default", "name": "Standard"},
+                     {"id": "las1", "name": "Laser A4", "printer": "laser"}],
+        "active_profile": {"inkjet": "default", "laser": "las1"},
+    }))
+    s = storage.get_settings()
+    assert len(s["print_profiles"]) == 1
+    p = s["print_profiles"][0]
+    assert (p["mode"], p["spacing"], p["paper"], p["calibration"], p["quality"]) == ("foil", "narrow", "a4", "las1", "high")
+    assert p["name"] == "Laserdrucker · Die Cutter · A4"
+    assert s["active_print_profile"] == p["id"] and storage.get_settings()["active_print_profile"] == p["id"]
+
+
+def test_profile_controls_mode_spacing_paper_quality_calibration():
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        las = c.post("/api/calibration/profiles", json={"name": "Laser", "printer": "laser", "activate": False}).json()
+        s = c.post("/api/print-profiles", json={"name": "Folie Die Cutter"}).json()
+        pp = s["active_print_profile"]
+        assert len(s["print_profiles"]) == 2
+        s = c.put(f"/api/print-profiles/{pp}", json={"mode": "foil", "spacing": "narrow", "paper": "13x18",
+                                                    "quality": "standard", "calibration": las["id"]}).json()
+        assert s["mode"] == "foil" and s["spacing"] == "narrow" and s["active_profile"]["laser"] == las["id"]
+        p = c.get(f"/api/projects/{pid}").json()
+        assert p["layout"]["paper"] == "13x18" and p["layout"]["rotate_cards"] and p["layout"]["quality"] == "standard"
+        assert len(p["pages"][0]) == 2
+        assert c.get("/api/calibration").json()["active"] == las["id"]
+        # Kalibrierprofil des anderen Druckers wird abgewiesen
+        r = c.put(f"/api/print-profiles/{pp}", json={"calibration": "nope"})
+        assert r.status_code == 404
+        ink = c.post("/api/calibration/profiles", json={"name": "Glossy", "printer": "inkjet", "activate": False}).json()
+        assert c.put(f"/api/print-profiles/{pp}", json={"calibration": ink["id"]}).status_code == 400
+        # zurück zum ersten Profil: Inkjet, A4, 9 Slots
+        first = next(x["id"] for x in s["print_profiles"] if x["id"] != pp)
+        s = c.post("/api/print-profiles/active", json={"id": first}).json()
+        assert s["mode"] == "normal" and len(c.get(f"/api/projects/{pid}").json()["pages"][0]) == 9
+        # Kalibrierung im Kalibrier-Workflow aktivieren -> landet im aktiven Druckprofil
+        c.post("/api/calibration/active", json={"id": ink["id"], "printer": "inkjet"})
+        s = c.get("/api/settings").json()
+        assert next(x for x in s["print_profiles"] if x["id"] == first)["calibration"] == ink["id"]
+        # Kalibrierprofil löschen -> Druckprofil unkalibriert
+        c.delete(f"/api/calibration/profiles/{ink['id']}")
+        s = c.get("/api/settings").json()
+        assert next(x for x in s["print_profiles"] if x["id"] == first)["calibration"] == "default"
+        # löschen; das letzte bleibt
+        assert c.delete(f"/api/print-profiles/{pp}").status_code == 200
+        assert c.delete(f"/api/print-profiles/{first}").status_code == 400
+
+
+def test_mode_switch_changes_profile_printer_and_pdf_paper():
+    import fitz
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        pp = c.get("/api/settings").json()["active_print_profile"]
+        c.put(f"/api/print-profiles/{pp}", json={"paper": "13x18-borderless", "mode": "foil"})
+        assert c.get("/api/calibration").json()["printer"] == "laser"
+        r = c.post(f"/api/projects/{pid}/pdf", json={}).json()
+        doc = fitz.open(stream=c.get(r["url"]).content, filetype="pdf")
+        w, h = doc[0].rect.width / 72 * 25.4, doc[0].rect.height / 72 * 25.4
+        assert abs(w - 127.0) < 0.5 and abs(h - 177.8) < 0.5
+        assert c.get("/api/info").json()["spacing_modes"]["narrow"] == "Die Cutter"

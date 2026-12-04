@@ -13,24 +13,14 @@
   <nav class="tabs">
     <button data-view="editor" class="active">Layout</button>
     <button data-view="library">Kartenbibliothek</button>
-    <button data-view="printer">Drucker</button>
-    <button data-view="calibration">Kalibrierung</button>
+    <button data-view="printer" id="tab-printer">Drucker<span class="tab-dot" hidden></span></button>
     <button data-view="settings">Einstellungen</button>
   </nav>
   <div class="switches">
-    <div class="seg" id="seg-mode" role="group" aria-label="Druckmodus" title="Druckmodus: bestimmt den Drucker">
-      <button data-mode="normal">Normal <small>Inkjet</small></button>
-      <button data-mode="foil">Folieren <small>Laser</small></button>
-    </div>
-    <div class="seg" id="seg-spacing" role="group" aria-label="Kartenabstand" title="Abstand zwischen den Karten (gilt für alle Projekte)">
-      <button data-spacing="seamless"></button>
-      <button data-spacing="max"></button>
-      <button data-spacing="narrow"></button>
-    </div>
-  </div>
-  <div class="status">
-    <span id="pill-calib" class="pill" title="Aktives Kalibrierprofil"></span>
-    <span id="pill-printer" class="pill" title="Druckerstatus"></span>
+    <label class="pp-nav" title="Aktives Druckprofil: Drucker, Abstand, Papier, Kalibrierung und Bildqualität">
+      <span>Druckprofil</span>
+      <select id="pp-select"></select>
+    </label>
   </div>
 </header>
 
@@ -58,8 +48,6 @@
         <button class="btn icon" data-action="undo" title="Rückgängig (Strg+Z)">↶</button>
         <button class="btn icon" data-action="redo" title="Wiederholen (Strg+Y)">↷</button>
         <span class="sep"></span>
-        <label class="chk"><input type="checkbox" id="toggle-cuts" checked> Schnittlinien</label>
-        <label class="chk"><input type="checkbox" id="toggle-bleed" checked> Bleed</label>
         <label class="zoom">Zoom <input type="range" id="zoom" min="0.6" max="2.2" step="0.1" value="1"></label>
       </div>
       <div id="sheet-find" class="sheet-find" hidden>
@@ -131,6 +119,7 @@
 
   <!-- ============================ DRUCKER ============================ -->
   <section id="view-printer" class="view scroll">
+    <div class="card-box pp-box" id="print-profile"></div>
     <div class="cols">
       <div class="col">
         <div class="card-box" id="printer-status"></div>
@@ -141,10 +130,7 @@
         <div class="card-box" id="printer-jobs"></div>
       </div>
     </div>
-  </section>
-
-  <!-- ============================ KALIBRIERUNG ============================ -->
-  <section id="view-calibration" class="view scroll">
+    <h2 class="section-title">Kalibrierung</h2>
     <div id="calibration" class="calib"></div>
   </section>
 

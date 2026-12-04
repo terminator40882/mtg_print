@@ -18,7 +18,7 @@ const S = {
   view: 'editor',
   filter: '',
   libSel: new Set(),
-  showCuts: true, showBleed: true, zoom: 1,
+  zoom: 1,
   printer: null, calib: null,
 };
 
@@ -175,7 +175,6 @@ async function openProject(id, keepHistory = false) {
 function setProject(p) {
   S.project = p;
   S.geo = p.geometry;
-  if (S.info && S.settings) renderSwitches();  // Abstand im Umschalter hängt vom Papier ab
 }
 
 // ------------------------------------------------------------------ Projekt-Mutationen (mit Undo)
@@ -329,10 +328,10 @@ function visRect(slot, card) {
   const imgW = cw / (1 - 2 * fx), imgH = ch / (1 - 2 * fy);
   let ax = fx * imgW, ay = fy * imgH;
   if (rot) [ax, ay] = [ay, ax];
-  const b = S.showBleed ? slot.bleed : { l: 0, r: 0, t: 0, b: 0 };
+  const b = slot.bleed;
   const l = Math.min(b.l, ax), r = Math.min(b.r, ax), t = Math.min(b.t, ay), bt = Math.min(b.b, ay);
   const v = { x: slot.x - l, y: slot.y - t, w: slot.w + l + r, h: slot.h + t + bt, iw: imgW, ih: imgH, rot };
-  // runde Ecken (Modus „Schmal“): Kartenradius + Bleed, konzentrisch zur Kartenecke
+  // runde Ecken (Abstand „Die Cutter“): Kartenradius + Bleed, konzentrisch zur Kartenecke
   v.rad = slot.corner_radius > 0 ? slot.corner_radius + Math.min(l, r, t, bt) : 0;
   // Bild so platzieren, dass sein Mittelpunkt auf der Slotmitte liegt (dann ggf. drehen)
   v.ix = slot.x + slot.w / 2 - v.x - imgW / 2;
@@ -378,10 +377,8 @@ function renderPages() {
         inner += `<div class="cutmark" style="top:${y * k - lw / 2}px;left:${right * k}px;height:${lw}px;width:${(x1 - right) * k}px"></div>`;
       });
     }
-    if (S.showCuts) {
-      g.cuts_x.forEach((x) => { inner += `<div class="cutline v" style="left:${x * k}px;top:0;height:${H}px"></div>`; });
-      g.cuts_y.forEach((y) => { inner += `<div class="cutline h" style="top:${y * k}px;left:0;width:${W}px"></div>`; });
-    }
+    g.cuts_x.forEach((x) => { inner += `<div class="cutline v" style="left:${x * k}px;top:0;height:${H}px"></div>`; });
+    g.cuts_y.forEach((y) => { inner += `<div class="cutline h" style="top:${y * k}px;left:0;width:${W}px"></div>`; });
     return `<div class="page-wrap">
       <div class="page-head"><b>Seite ${pi + 1}</b><span class="muted">${filled}/${page.length}</span>
         <button class="btn" data-page-act="up" data-p="${pi}" title="Nach vorne">↑</button>
@@ -457,16 +454,15 @@ function renderSummary() {
   const n = flat().filter(Boolean).length;
   const g = S.geo;
   const lay = S.project.layout;
-  let warn = g.fits ? '' : '<div class="alert warn wide">Raster + Bleed passt nicht aufs Papier!</div>';
-  if (g.fits && !g.printable) warn += '<div class="alert warn wide">Karten reichen in den nicht bedruckbaren Rand (oben 3, unten 5, seitlich 3,4 mm). Randlos drucken oder Karten quer stellen.</div>';
+  let warn = g.fits ? '' : '<div class="alert warn wide">Raster + Bleed passt nicht aufs Papier! Im Druckprofil (Reiter <i>Drucker</i>) ein anderes Papier oder einen anderen Abstand wählen.</div>';
+  if (g.fits && !g.printable) warn += '<div class="alert warn wide">Karten reichen in den nicht bedruckbaren Rand (oben 3, unten 5, seitlich 3,4 mm). Im Druckprofil ein randloses Papier oder einen anderen Abstand wählen.</div>';
   const paperTxt = `${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ' · randlos' : ''}${lay.rotate_cards ? ' · quer' : ''}`;
+  const pp = activePP();
   $('#project-summary').innerHTML = `
     <div class="k"><b>${n}</b><span>Karten</span></div>
     <div class="k"><b>${S.project.pages.length}</b><span>Seiten</span></div>
-    <div class="k"><b>${g.cols}×${g.rows}</b><span>Raster</span></div>
-    <div class="k"><b>${g.num_cuts}</b><span>Schnitte / Bogen</span></div>
     <div class="k wide"><span>Papier</span> <b style="font-size:14px">${paperTxt}</b></div>
-    <div class="k wide"><span>Kartengröße</span> <b style="font-size:14px">${fmt(lay.card_w)} × ${fmt(lay.card_h)} mm</b></div>${warn}`;
+    <div class="k wide"><span>Druckprofil</span> <b style="font-size:14px" title="${esc(pp ? ppSummary(pp) : '')}">${esc(pp ? pp.name : '–')}</b></div>${warn}`;
 }
 
 function renderSlotPanel() {
@@ -489,6 +485,7 @@ function renderSlotPanel() {
 }
 
 // ------------------------------------------------------------------ Layout-Formular (Projekt & Standard)
+// Papier, Raster, Abstand und Bildqualität kommen aus dem aktiven Druckprofil (Reiter Drucker).
 function layoutFormHTML(l, prefix) {
   // dep: Zeile nur zeigen, wenn die Bedingung zutrifft (siehe syncLayoutForm)
   const row = (inner, dep = '') => `<div class="row"${dep ? ` data-dep="${dep}"` : ''}>${inner}</div>`;
@@ -498,31 +495,21 @@ function layoutFormHTML(l, prefix) {
     ${note ? `<div class="note">${note}</div>` : ''}`, dep);
   const chk = (key, label, dep = '') => row(`<label class="chk full"><input type="checkbox" data-key="${key}" ${l[key] ? 'checked' : ''}> ${label}</label>`, dep);
   const adv = lsGet(`layoutAdv-${prefix}`) === '1';
+  const pp = activePP();
+  const ppInfo = pp ? `<b>${esc(pp.name)}</b> <span class="muted">(${esc(ppSummary(pp))})</span>` : '–';
   return `<div class="form" data-layout-form="${prefix}">
-    <div class="full btn-row" style="flex-wrap:wrap">${Object.entries(S.info.presets).map(([k, p]) => `<button type="button" class="btn small" data-preset="${k}">${esc(p.label)}</button>`).join('')}</div>
-    <label>Papier</label><select data-key="paper">${S.info.papers.map((p) => `<option value="${p}" ${p === l.paper ? 'selected' : ''}>${esc(S.info.paper_labels[p] || p)}</option>`).join('')}</select>
-    ${row(`<label class="chk full"><input type="checkbox" data-key="borderless" ${l.borderless ? 'checked' : ''}> Randlos drucken</label>
-      <div class="note">Nur für Fotopapier sinnvoll – dafür ein eigenes Kalibrierprofil anlegen.</div>`, 'borderless')}
-    <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''} <span class="muted" title="Wird oben in der Navbar umgeschaltet und gilt für alle Projekte.">· Navbar</span></div>
+    <label>Druckprofil</label><div>${ppInfo} <a href="#" class="muted" data-goto-printer title="Papier, Abstand, Kalibrierung und Bildqualität im Reiter Drucker ändern">ändern</a></div>
     ${chk('cut_marks', 'Schnittmarken drucken')}
-    ${l.hide_cut_marks ? '<div class="note">Im Abstand-Modus „Schmal“ werden keine Schnittmarken gedruckt.</div>' : ''}
-    <label>Bildqualität</label><select data-key="quality">
-      <option value="high" ${l.quality === 'high' ? 'selected' : ''}>Hoch (max. 1200 DPI)</option>
-      <option value="original" ${l.quality === 'original' ? 'selected' : ''}>Original (verlustfrei, große PDFs)</option>
-      <option value="standard" ${l.quality === 'standard' ? 'selected' : ''}>Standard (max. 600 DPI, kleiner)</option>
-    </select>
+    ${l.hide_cut_marks ? '<div class="note">Mit dem Abstand „Die Cutter“ werden keine Schnittmarken gedruckt.</div>' : ''}
     <details class="adv full" data-adv="${prefix}" ${adv ? 'open' : ''}><summary>Erweitert</summary><div class="form">
-      <h4>Karten &amp; Raster</h4>
-      ${chk('rotate_cards', 'Karten quer (90° gedreht) platzieren')}
+      <h4>Karten</h4>
       ${num('card_w', 'Kartenbreite')}
       ${num('card_h', 'Kartenhöhe', 0.1, 'mm', 'Original Magic: 63 × 88 mm')}
-      ${num('cols', 'Spalten', 1, '', '')}
-      ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
       <h4>Bleed &amp; Position</h4>
       ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
       ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
       ${num('offset_x', 'Raster-Versatz X')}
-      ${num('offset_y', 'Raster-Versatz Y', 0.1, 'mm', 'Bewusste Verschiebung. Druckerfehler über „Kalibrierung“ ausgleichen.')}
+      ${num('offset_y', 'Raster-Versatz Y', 0.1, 'mm', 'Bewusste Verschiebung. Druckerfehler über die Kalibrierung (Reiter Drucker) ausgleichen.')}
       <h4 data-dep="marks">Schnittmarken</h4>
       ${num('cut_mark_len', 'Markenlänge', 0.5, 'mm', '0 = bis zum Blattrand (ideal für Schneidemaschinen)', 'marks')}
       ${num('cut_mark_width', 'Linienstärke', 0.05, 'mm', '', 'marks')}
@@ -532,15 +519,12 @@ function layoutFormHTML(l, prefix) {
     </div></details></div>`;
 }
 
-// Nur relevante Felder zeigen: Randlos nur bei Fotopapier, Marken-Details nur mit Schnittmarken
+// Nur relevante Felder zeigen: Marken-Details nur mit Schnittmarken
 function syncLayoutForm(root, layout) {
   const form = root && $('[data-layout-form]', root);
   if (!form) return;
   const v = readLayoutForm(form);
-  const show = {
-    borderless: v.paper === '13x18' || v.borderless,
-    marks: v.cut_marks && !(layout && layout.hide_cut_marks),
-  };
+  const show = { marks: v.cut_marks && !(layout && layout.hide_cut_marks) };
   $$('[data-dep]', form).forEach((el) => { el.hidden = !show[el.dataset.dep]; });
 }
 
@@ -676,14 +660,6 @@ function setupEditorEvents() {
     if (b.dataset.slotAct === 'edit') openCardDetail(id);
   });
 
-  $('#project-layout').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-preset]');
-    if (!b) return;
-    await flushSave();
-    const preset = S.info.presets[b.dataset.preset];
-    const p = await guard(() => api('PUT', `/api/projects/${S.project.id}`, { layout: preset.layout }));
-    if (p) { b.blur(); setProject(p); S.sel = { p: 0, s: 0 }; renderEditor(); toast(`Layout: ${preset.label}`, 'ok'); }
-  });
   $('#project-layout').addEventListener('input', onProjectLayoutChange);
   $('#project-layout').addEventListener('change', onProjectLayoutChange);
   $('#project-select').addEventListener('change', async (e) => { await flushSave(); openProject(e.target.value); });
@@ -700,8 +676,6 @@ function setupEditorEvents() {
     if (!b) return;
     if (b.dataset.find === 'close') closeFind(); else findStep(Number(b.dataset.find));
   });
-  $('#toggle-cuts').addEventListener('change', (e) => { S.showCuts = e.target.checked; lsSet('showCuts', S.showCuts ? '1' : '0'); renderPages(); });
-  $('#toggle-bleed').addEventListener('change', (e) => { S.showBleed = e.target.checked; lsSet('showBleed', S.showBleed ? '1' : '0'); renderPages(); });
   $('#zoom').addEventListener('input', (e) => { S.zoom = +e.target.value; lsSet('zoom', S.zoom); renderPages(); });
 
   document.addEventListener('keydown', (e) => {
@@ -1180,9 +1154,10 @@ async function openPrintDialog(keep = null) {
     const lock = key === 'ColorModel' && pr.monochrome ? ' disabled title="Laserdrucker: nur Schwarz (kein Farbtoner)"' : '';
     return `<label>${esc(o.label)}</label><select data-opt="${key}"${lock}>${none}${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[key] === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
   };
-  // Kalibrierprofil passend zum Papier vorwählen (z.B. "13x18-randlos"), sonst das aktive
-  const matching = S.calib ? S.calib.profiles.find((p) => p.paper === pkey) : null;
-  const profActive = matching ? matching.id : (S.calib ? S.calib.active : 'default');
+  // Kalibrierung aus dem Druckprofil vorwählen (unter „Weitere Optionen“ änderbar)
+  const pp = activePP();
+  const profActive = (pp && pp.calibration) || (S.calib ? S.calib.active : 'default');
+  const calProf = S.calib ? S.calib.profiles.find((p) => p.id === profActive) : null;
   if (ready && !pr.effective.PageSize) warn += `<div class="alert bad">Der Drucker meldet keine Seitengröße für ${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ' randlos' : ''}. Bitte unten manuell wählen.</div>`;
   const pc = pr.paper_check;
   const paperName = esc(S.info.paper_labels[lay.paper] || lay.paper);
@@ -1192,11 +1167,13 @@ async function openPrintDialog(keep = null) {
   } else if (pc && pc.known) {
     warn += `<div class="alert ok">Laut Drucker eingelegt: ${pc.loaded.map((m) => esc(m.name)).join(', ')} ✓</div>`;
   }
-  if (!matching && pkey !== 'A4') warn += `<div class="alert info">Noch kein Kalibrierprofil für „${esc(pkey)}“. Tipp: unter Kalibrierung eins für dieses Papier anlegen.</div>`;
+  if (profActive === 'default') warn += '<div class="alert info">Das Druckprofil ist unkalibriert. Tipp: im Reiter <i>Drucker</i> unter „Kalibrierung“ ein Profil für dieses Papier anlegen.</div>';
+  else if (calProf && calProf.paper && calProf.paper !== pkey) warn += `<div class="alert warn">Das Kalibrierprofil „${esc(calProf.name)}“ wurde für „${esc(paperLabel(calProf.paper))}“ angelegt, gedruckt wird auf ${esc(paperLabel(pkey))}.</div>`;
   const k = keep || {};
   const pgSel = k.pages ?? '';
   const moreOpen = ready && !pr.effective.PageSize;
-  const body = `<div class="form"><label>Drucker</label><div>${modeSwitchHTML()}</div></div>${warn}
+  const body = `<div class="form"><label>Druckprofil</label><div><select id="pr-pp">${ppOptions()}</select>
+      <div class="note">${esc(ppSummary(pp))} · ${esc(S.info.qualities[pp.quality] || pp.quality)} · Kalibrierung: ${esc(calProf ? calProf.name : '–')}</div></div></div>${warn}
     <div class="form">
       <label>Seiten</label>
       <div class="radio-list" style="margin:0">
@@ -1205,10 +1182,10 @@ async function openPrintDialog(keep = null) {
         <label><input type="radio" name="pr-pages" value="custom" ${pgSel === 'custom' ? 'checked' : ''}> Auswahl <input type="text" id="pr-custom" placeholder="z.B. 1-3,5" style="width:120px" value="${esc(k.custom || '')}"></label>
       </div>
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="${k.copies || 1}">
-      <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
       ${optSel('MediaType')}${optSel('cupsPrintQuality')}
       ${pr.monochrome ? '<div class="note">Laserdrucker: nur Schwarz/Graustufen – kein Farbtoner.</div>' : ''}
       <details class="adv full" ${moreOpen ? 'open' : ''}><summary>Weitere Optionen</summary><div class="form">
+        <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
         ${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
         <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
         <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
@@ -1222,13 +1199,11 @@ async function openPrintDialog(keep = null) {
       const pickCustom = () => { $('input[name=pr-pages][value=custom]', bg).checked = true; };
       custom.addEventListener('focus', pickCustom);
       custom.addEventListener('input', pickCustom);
-      // Drucker wechseln: Modus umstellen und den Dialog mit den Optionen des anderen Druckers neu öffnen
-      bg.addEventListener('click', async (e) => {
-        const b = e.target.closest('[data-setmode]');
-        if (!b || b.dataset.setmode === S.settings.mode) return;
+      // Druckprofil wechseln: aktivieren und den Dialog (ggf. mit den Optionen des anderen Druckers) neu öffnen
+      $('#pr-pp', bg).addEventListener('change', async (e) => {
         const cur = { pages: $('input[name=pr-pages]:checked', bg).value, custom: custom.value, copies: $('#pr-copies', bg).value };
         close(null);
-        await setMode(b.dataset.setmode);
+        await activatePP(e.target.value);
         openPrintDialog(cur);
       });
     },
@@ -1244,7 +1219,7 @@ async function openPrintDialog(keep = null) {
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
           toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
-          refreshPrinterPill();
+          refreshPrinterTab();
           return true;
         },
       },
@@ -1269,10 +1244,12 @@ async function openPrintDialog(keep = null) {
 
 // ------------------------------------------------------------------ Drucker-Ansicht
 async function renderPrinter() {
+  await renderCalibration();  // lädt auch die Kalibrierprofile des Druckers für die Profil-Karte
+  renderPPCard();
   const pr = await guard(() => api('GET', `/api/printer?printer=${curPrinter()}`));
   if (!pr) return;
   S.printer = pr;
-  updatePrinterPill(pr);
+  updatePrinterTab(pr);
   const a = pr.attributes;
   let alerts = '';
   if (!pr.configured) alerts += `<div class="alert bad">${esc(pr.label)} ist nicht konfiguriert. In der Datei <code>.env</code> neben der <code>docker-compose.yml</code> z.B. <code>${envVar()}=${isFoil() ? '192.168.2.51' : '192.168.1.130'}</code> setzen und <code>docker compose up -d</code> ausführen.</div>`;
@@ -1281,8 +1258,7 @@ async function renderPrinter() {
   if (pr.attributes_error) alerts += `<div class="alert warn">${esc(pr.attributes_error)}</div>`;
   if (a && a.state_reasons.length) alerts += `<div class="alert warn">Drucker meldet: ${a.state_reasons.map(esc).join(', ')}${a.state_message ? ` – ${esc(a.state_message)}` : ''}</div>`;
   const stateTxt = { idle: 'Bereit', processing: 'Druckt', stopped: 'Gestoppt', unknown: 'Unbekannt' };
-  $('#printer-status').innerHTML = `<div class="printer-head"><h2>Drucker: ${esc(pr.label)}</h2>${modeSwitchHTML()}</div>
-    <div class="hint">Normal druckt auf dem Inkjet, Folieren auf dem Laserdrucker – gilt überall (Druckdialog, Kalibrierung, Navbar).</div>${alerts}
+  $('#printer-status').innerHTML = `<h2>Status – ${esc(pr.label)}${modeTag()}</h2>${alerts}
     <div class="kv">
       <div>Modell</div><div>${esc(a ? a.make_and_model : '–')}</div>
       <div>Adresse</div><div><code>${esc(pr.uri || '–')}</code></div>
@@ -1376,31 +1352,34 @@ async function showDiagnostics() {
   });
 }
 
-function updatePrinterPill(pr) {
-  const el = $('#pill-printer');
+// Druckerstatus als Punkt am Reiter "Drucker" (nur wenn etwas nicht stimmt)
+function printerState(pr) {
   const name = pr.label || 'Drucker';
-  if (!pr.configured) { el.className = 'pill warn'; el.textContent = `${name}: nicht konfiguriert`; return; }
-  if (!pr.queue_ready) { el.className = 'pill bad'; el.textContent = `${name}: nicht bereit`; return; }
+  if (!pr.configured) return ['warn', `${name}: nicht konfiguriert`];
+  if (!pr.queue_ready) return ['bad', `${name}: nicht bereit`];
   const a = pr.attributes;
-  if (!a) { el.className = 'pill bad'; el.textContent = `${name}: offline`; return; }
+  if (!a) return ['bad', `${name}: offline`];
   const low = a.markers.some((m) => m.level >= 0 && m.level < 15);
-  el.className = `pill ${a.state === 'stopped' || a.state_reasons.some((r) => r.endsWith('-error')) ? 'bad' : low ? 'warn' : 'ok'}`;
-  el.title = `${name}${a.make_and_model ? ` – ${a.make_and_model}` : ''}`;
-  el.textContent = `${name}: ${{ idle: 'bereit', processing: 'druckt', stopped: 'gestoppt' }[a.state] || a.state}${low ? (pr.kind === 'laser' ? ' · Toner niedrig' : ' · Tinte niedrig') : ''}`;
+  const bad = a.state === 'stopped' || a.state_reasons.some((r) => r.endsWith('-error'));
+  const txt = `${name}: ${{ idle: 'bereit', processing: 'druckt', stopped: 'gestoppt' }[a.state] || a.state}${low ? (pr.kind === 'laser' ? ' · Toner niedrig' : ' · Tinte niedrig') : ''}`;
+  return [bad ? 'bad' : low ? 'warn' : 'ok', txt];
 }
 
-async function refreshPrinterPill() {
-  try { const pr = await api('GET', `/api/printer?printer=${curPrinter()}`); S.printer = pr; updatePrinterPill(pr); } catch (_) { /* ignore */ }
+function updatePrinterTab(pr) {
+  const [cls, txt] = printerState(pr);
+  const dot = $('#tab-printer .tab-dot');
+  dot.hidden = cls === 'ok';
+  dot.className = `tab-dot ${cls}`;
+  $('#tab-printer').title = txt;
+}
+
+async function refreshPrinterTab() {
+  try { const pr = await api('GET', `/api/printer?printer=${curPrinter()}`); S.printer = pr; updatePrinterTab(pr); } catch (_) { /* ignore */ }
 }
 
 // ------------------------------------------------------------------ Kalibrierung
 async function loadCalibration() {
   S.calib = await api('GET', `/api/calibration?printer=${curPrinter()}`);
-  const act = S.calib.profiles.find((p) => p.id === S.calib.active);
-  const pill = $('#pill-calib');
-  pill.textContent = `Kalibrierung: ${act ? act.name : '–'}`;
-  pill.title = `Aktives Kalibrierprofil für ${printerLabel()}`;
-  pill.className = `pill ${act && act.id !== 'default' ? 'ok' : 'warn'}`;
 }
 
 // Skizze der Kalibrierseite: Linien laufen wie auf dem Ausdruck bis zur Blattkante,
@@ -1449,11 +1428,11 @@ async function renderCalibration() {
   const ref = c.refs[splitPaper(calibPaper).paper];
   $('#calibration').innerHTML = `
     <div class="card-box">
-      <h2>Kalibrierprofil – ${esc(printerLabel())}${modeTag()}</h2>
-      <div class="hint">Jeder Drucker hat eigene Profile. Umschalten über den Druckmodus oben in der Navbar.</div>
+      <h2>Kalibrierprofile – ${esc(printerLabel())}${modeTag()}</h2>
+      <div class="hint">Jeder Drucker hat eigene Profile; welches gedruckt wird, legt das Druckprofil fest. Hier werden die Profile des Druckers aus dem aktiven Druckprofil angezeigt.</div>
       <div class="profile-row">
-        <select id="cal-profile">${c.profiles.map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}${x.id === c.active ? ' (aktiv)' : ''}</option>`).join('')}</select>
-        <button class="btn" data-action="cal-activate" ${p.id === c.active ? 'disabled' : ''}>Als aktiv setzen</button>
+        <select id="cal-profile">${c.profiles.map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}${x.id === c.active ? ' (im Druckprofil)' : ''}</option>`).join('')}</select>
+        <button class="btn" data-action="cal-activate" ${p.id === c.active ? 'disabled' : ''}>Für dieses Druckprofil verwenden</button>
         <button class="btn" data-action="cal-new">Neues Profil</button>
         <button class="btn" data-action="cal-rename" ${p.id === 'default' ? 'disabled' : ''}>Umbenennen</button>
         <button class="btn danger-ghost" data-action="cal-delete" ${p.id === 'default' ? 'disabled' : ''}>Löschen</button>
@@ -1536,12 +1515,12 @@ async function calibAction(act) {
   const uncal = $('#cal-uncal') && $('#cal-uncal').checked;
   const printer = curPrinter();
   const defName = () => `${isFoil() ? 'Laser' : 'Glossy II'} ${paperLabel(calibPaper || 'A4')}`;
-  if (act === 'cal-activate') { await guard(() => api('POST', '/api/calibration/active', { id: pid, printer }), 'Profil aktiviert'); renderCalibration(); }
+  if (act === 'cal-activate') { if (await guard(() => api('POST', '/api/calibration/active', { id: pid, printer }), 'Kalibrierung im Druckprofil gesetzt')) await reloadPPSettings(); }
   if (act === 'cal-new') {
     const name = await prompt(`Neues Kalibrierprofil (${printerLabel()})`, 'Name', defName());
     if (!name) return;
     const p = await guard(() => api('POST', '/api/calibration/profiles', { name, printer, copy_from: pid !== 'default' ? pid : null }));
-    if (p) { calibSelected = p.id; renderCalibration(); toast('Profil angelegt und aktiviert', 'ok'); }
+    if (p) { calibSelected = p.id; await reloadPPSettings(); toast('Profil angelegt und im Druckprofil gesetzt', 'ok'); }
   }
   if (act === 'cal-rename') {
     const cur = S.calib.profiles.find((x) => x.id === pid);
@@ -1550,7 +1529,7 @@ async function calibAction(act) {
   }
   if (act === 'cal-delete') {
     if (await confirmBox('Profil löschen', 'Kalibrierprofil wirklich löschen?', 'Löschen', true)) {
-      await guard(() => api('DELETE', `/api/calibration/profiles/${pid}`)); calibSelected = null; renderCalibration();
+      await guard(() => api('DELETE', `/api/calibration/profiles/${pid}`)); calibSelected = null; await reloadPPSettings();
     }
   }
   if (act === 'cal-print' || act === 'cal-pdf') {
@@ -1585,7 +1564,7 @@ async function calibAction(act) {
       target = p.id;
     }
     const r = await guard(() => api('PUT', `/api/calibration/profiles/${target}`, calibComputed));
-    if (r) { calibSelected = target; calibComputed = null; await renderCalibration(); toast('Kalibrierung gespeichert. Jetzt den Probeschnitt drucken!', 'ok', 6000); }
+    if (r) { calibSelected = target; calibComputed = null; await reloadPPSettings(); toast('Kalibrierung gespeichert. Jetzt den Probeschnitt drucken!', 'ok', 6000); }
   }
   if (act === 'cal-save-manual' || act === 'cal-reset') {
     const reset = act === 'cal-reset';
@@ -1653,61 +1632,158 @@ function renderSymbolSettings() {
   update();
 }
 
-// ------------------------------------------------------------------ Druckmodus & Abstand (Navbar)
+// ------------------------------------------------------------------ Druckprofile (Navbar + Reiter Drucker)
+// Ein Druckprofil bündelt Drucker (Modus), Abstand, Papier, Kalibrierung und Bildqualität.
 const curPrinter = () => (S.info && S.settings ? S.info.modes[S.settings.mode] : 'inkjet') || 'inkjet';
 const isFoil = () => curPrinter() === 'laser';
 const printerLabel = () => (S.info && S.info.printers[curPrinter()] ? S.info.printers[curPrinter()].label : 'Drucker');
 const envVar = () => (isFoil() ? 'LASER_PRINTER_IP' : 'PRINTER_IP');
-// Umschalter Normal (Inkjet) / Folieren (Laser) für Reiter "Drucker" und Druckdialog
-const modeSwitchHTML = () => `<div class="seg seg-light" role="group" aria-label="Drucker">${Object.entries(S.info.modes).map(([m, pid]) => `
-  <button type="button" data-setmode="${m}" class="${m === S.settings.mode ? 'active' : ''}">${esc(S.info.mode_labels[m])} <small>${esc(S.info.printers[pid].label)}</small></button>`).join('')}</div>`;
 const modeTag = () => `<span class="mode-tag ${isFoil() ? 'foil' : ''}">${esc(S.info.mode_labels[S.settings.mode] || '')}</span>`;
-const spacingLabel = () => S.info.spacing_modes[S.settings.spacing] || S.settings.spacing;
+const spacingLabel = (k = S.settings.spacing) => S.info.spacing_modes[k] || k;
 const gapText = (x, y) => (Math.abs(x - y) < 0.05 ? `${fmt(x)} mm` : `${fmt(x)} × ${fmt(y)} mm`);
+const ppList = () => (S.settings && S.settings.print_profiles) || [];
+const activePP = () => ppList().find((p) => p.id === S.settings.active_print_profile) || null;
+const ppPrinterLabel = (p) => S.info.printers[S.info.modes[p.mode]].label;
+const ppSummary = (p) => [ppPrinterLabel(p), spacingLabel(p.spacing), S.info.paper_presets[p.paper] || p.paper].join(' · ');
+const ppOptions = () => ppList().map((p) => `<option value="${esc(p.id)}" ${p.id === S.settings.active_print_profile ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
 
-function renderSwitches() {
-  $$('#seg-mode [data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === S.settings.mode));
+// Abstand-Varianten mit mm-Angabe (Max. Abstand hängt vom Papier ab -> Wert vom Server)
+function spacingInfo(k) {
+  const gl = S.info.spacing_layouts.narrow;
   const mg = S.project && S.project.max_gap;
-  $$('#seg-spacing [data-spacing]').forEach((b) => {
-    const k = b.dataset.spacing;
-    const gl = S.info.spacing_layouts.narrow;
-    const sub = k === 'seamless' ? '0 mm' : k === 'narrow' ? gapText(gl.gap, gl.gap_y)
-      : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
-    b.innerHTML = `${k === 'max' ? 'Max. Abstand' : esc(S.info.spacing_modes[k])} <small>${sub}</small>`;
-    b.title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)'
-      : k === 'narrow' ? `${fmt(gl.bleed_limit)} mm Bleed mit runden Ecken, ${fmt(gl.gap)} mm waagerecht / ${fmt(gl.gap_y)} mm senkrecht zwischen den Karten`
+  const sub = k === 'seamless' ? '0 mm' : k === 'narrow' ? gapText(gl.gap, gl.gap_y) : (mg ? gapText(mg.x, mg.y) : 'gleiche Felder');
+  const title = k === 'max' ? 'Blatt in gleich große Felder teilen, jede Karte mittig (Abstand zwischen Karten = 2 × Abstand zum Rand)'
+    : k === 'narrow' ? `Für den Die Cutter: ${fmt(gl.bleed_limit)} mm Bleed mit runden Ecken, ${fmt(gl.gap)} mm waagerecht / ${fmt(gl.gap_y)} mm senkrecht zwischen den Karten, keine Schnittmarken`
       : 'Karten stoßen aneinander';
-    b.classList.toggle('active', k === S.settings.spacing);
-  });
+  return { label: k === 'max' ? 'Max. Abstand' : spacingLabel(k), sub, title };
+}
+
+function renderPPNav() {
+  const sel = $('#pp-select');
+  sel.innerHTML = `${ppOptions()}<option disabled>──────────</option><option value="__manage">Druckprofile verwalten…</option>`;
+  const p = activePP();
+  sel.title = p ? `${p.name}\n${ppSummary(p)}\nKalibrierung und Bildqualität: Reiter „Drucker“` : '';
   document.body.classList.toggle('mode-foil', isFoil());
 }
 
-async function setMode(mode) {
-  if (mode === S.settings.mode) return;
-  const r = await guard(() => api('PATCH', '/api/settings', { mode }));
-  if (!r) return;
-  S.settings = r;
-  renderSwitches();
-  S.printer = null;
-  await Promise.all([loadCalibration(), refreshPrinterPill()]);
-  if (['printer', 'calibration'].includes(S.view)) refreshView();
-  toast(`Druckmodus: ${S.info.mode_labels[mode]} → ${printerLabel()}`, 'ok');
+// Nach jeder Profiländerung: Einstellungen übernehmen, Kalibrierung und Projekt (Geometrie, ggf. neu umgebrochen) neu laden
+async function applyPPSettings(settings) {
+  const oldPrinter = curPrinter();
+  S.settings = settings;
+  calibPaper = null; calibSelected = null; calibComputed = null;
+  if (curPrinter() !== oldPrinter) S.printer = null;
+  renderPPNav();
+  await Promise.all([loadCalibration(), S.project ? openProject(S.project.id, true) : null]);
+  refreshPrinterTab();
+  if (S.view !== 'editor') refreshView();
 }
 
-async function setSpacing(key) {
-  if (key === S.settings.spacing) return;
+async function activatePP(id) {
+  if (!id || id === S.settings.active_print_profile) return true;
+  await flushSave();  // ungespeicherte Seiten vor dem Umbruch auf das neue Raster sichern
+  const r = await guard(() => api('POST', '/api/print-profiles/active', { id }));
+  if (!r) { renderPPNav(); return false; }
+  await applyPPSettings(r);
+  const p = activePP();
+  toast(`Druckprofil: ${p.name}`, 'ok');
+  return true;
+}
+
+async function updatePP(patch) {
+  const p = activePP();
   await flushSave();
-  const r = await guard(() => api('PATCH', '/api/settings', { spacing: key }));
-  if (!r) return;
-  S.settings = r;
-  renderSwitches();
-  await openProject(S.project.id, true);  // neue Geometrie (ggf. neu umgebrochen)
-  if (S.view !== 'editor') refreshView();
-  toast(`Abstand: ${spacingLabel()} (${gapText(S.geo.gap_x, S.geo.gap_y)})`, 'ok');
+  const r = await guard(() => api('PUT', `/api/print-profiles/${p.id}`, patch));
+  if (!r) { renderPPCard(); return; }
+  await applyPPSettings(r);
+}
+
+function renderPPCard() {
+  const box = $('#print-profile');
+  const p = activePP();
+  if (!box || !p) return;
+  const seg = (field, entries) => `<div class="seg seg-light" role="group">${entries.map(([v, label, sub, title]) => `
+    <button type="button" data-pp-set="${field}" data-v="${esc(v)}" class="${p[field] === v ? 'active' : ''}"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}${sub ? ` <small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
+  const modes = Object.entries(S.info.modes).map(([m, pid]) => [m, S.info.mode_labels[m], S.info.printers[pid].label]);
+  const spacings = Object.keys(S.info.spacing_modes).map((k) => { const i = spacingInfo(k); return [k, i.label, i.sub, i.title]; });
+  const papers = Object.entries(S.info.paper_presets).map(([k, l]) => [k, l]);
+  const cals = S.calib ? S.calib.profiles : [];
+  const cal = cals.find((c) => c.id === p.calibration);
+  const pk = paperKey(S.project.layout);
+  const calWarn = !cal || cal.id === 'default'
+    ? '<div class="note">Unkalibriert – unten unter „Kalibrierung“ ein Profil für diesen Drucker und dieses Papier anlegen.</div>'
+    : cal.paper && cal.paper !== pk ? `<div class="note warn-text">Dieses Kalibrierprofil wurde für „${esc(paperLabel(cal.paper))}“ angelegt.</div>` : '';
+  box.innerHTML = `
+    <div class="pp-head">
+      <h2>Druckprofil</h2>
+      <select id="pp-edit-select" title="Aktives Druckprofil (auch oben in der Navbar wählbar)">${ppOptions()}</select>
+      <button class="btn small" data-pp-act="new">Neu</button>
+      <button class="btn small" data-pp-act="rename">Umbenennen</button>
+      <button class="btn small danger-ghost" data-pp-act="delete" ${ppList().length < 2 ? 'disabled title="Das letzte Druckprofil kann nicht gelöscht werden"' : ''}>Löschen</button>
+    </div>
+    <div class="hint">Ein Druckprofil bündelt Drucker, Abstand, Papier, Kalibrierung und Bildqualität und gilt für alle Projekte. Änderungen werden sofort gespeichert.</div>
+    <div class="form pp-form">
+      <label>Drucker</label>${seg('mode', modes)}
+      <label>Abstand</label>${seg('spacing', spacings)}
+      <label>Papier</label>${seg('paper', papers)}
+      <label>Kalibrierung</label><div><select data-pp-sel="calibration">${cals.map((c) => `<option value="${esc(c.id)}" ${c.id === p.calibration ? 'selected' : ''}>${esc(c.name)}${c.paper ? ` (${esc(paperLabel(c.paper))})` : ''}</option>`).join('')}</select>${calWarn}</div>
+      <label>Bildqualität</label><select data-pp-sel="quality">${Object.entries(S.info.qualities).map(([k, l]) => `<option value="${k}" ${k === p.quality ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    </div>`;
+}
+
+async function ppAction(act) {
+  const p = activePP();
+  if (act === 'new') {
+    const name = await prompt('Neues Druckprofil', 'Name (übernimmt die Werte des aktuellen Profils)', `${p.name} (Kopie)`);
+    if (!name) return;
+    await flushSave();
+    const r = await guard(() => api('POST', '/api/print-profiles', { name, copy_from: p.id }));
+    if (r) { await applyPPSettings(r); toast('Druckprofil angelegt – jetzt Drucker, Abstand, Papier … wählen', 'ok'); }
+  }
+  if (act === 'rename') {
+    const name = await prompt('Druckprofil umbenennen', 'Name', p.name);
+    if (name) await updatePP({ name });
+  }
+  if (act === 'delete') {
+    if (!await confirmBox('Druckprofil löschen', `Druckprofil „${esc(p.name)}“ wirklich löschen? Kalibrierprofile bleiben erhalten.`, 'Löschen', true)) return;
+    await flushSave();
+    const r = await guard(() => api('DELETE', `/api/print-profiles/${p.id}`));
+    if (r) { await applyPPSettings(r); toast(`Gelöscht – aktiv ist jetzt „${activePP().name}“`, 'ok'); }
+  }
+}
+
+function setupPPEvents() {
+  $('#pp-select').addEventListener('change', async (e) => {
+    const v = e.target.value;
+    if (v === '__manage') { renderPPNav(); showView('printer'); return; }
+    await activatePP(v);
+  });
+  const box = $('#print-profile');
+  box.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-pp-act]');
+    if (a) return ppAction(a.dataset.ppAct);
+    const b = e.target.closest('[data-pp-set]');
+    if (b && !b.classList.contains('active')) {
+      $$(`[data-pp-set="${b.dataset.ppSet}"]`, box).forEach((x) => x.classList.toggle('active', x === b));
+      await updatePP({ [b.dataset.ppSet]: b.dataset.v });
+    }
+  });
+  box.addEventListener('change', async (e) => {
+    if (e.target.id === 'pp-edit-select') return activatePP(e.target.value);
+    const k = e.target.dataset.ppSel;
+    if (k) await updatePP({ [k]: e.target.value });
+  });
+}
+
+// Kalibrier-Aktionen können die Kalibrierung des Druckprofils ändern -> Einstellungen neu laden
+async function reloadPPSettings() {
+  S.settings = await api('GET', '/api/settings');
+  renderPPNav();
+  await renderCalibration();
+  renderPPCard();
 }
 
 function uiPrefs() {
-  return { zoom: S.zoom, showCuts: S.showCuts, showBleed: S.showBleed, view: S.view };
+  return { zoom: S.zoom, view: S.view };
 }
 
 async function showConfigExport() {
@@ -1747,7 +1823,6 @@ function refreshView() {
   if (S.view === 'editor') renderEditor();
   if (S.view === 'library') renderLibrary();
   if (S.view === 'printer') renderPrinter();
-  if (S.view === 'calibration') renderCalibration();
   if (S.view === 'settings') renderSettings();
 }
 
@@ -1796,9 +1871,9 @@ const ACTIONS = {
   'clear-all': async () => { if (await confirmBox('Alles leeren', 'Alle Slots dieses Projekts leeren? (Strg+Z macht es rückgängig)', 'Leeren', true)) mutate(() => { S.project.pages = []; }); },
   'import-mpcfill': openMpcImport,
   'layout-as-default': async () => {
-    // Werte, die der Abstand-Modus (Navbar) setzt, gehören nicht ins Standard-Layout
-    const spacingKeys = new Set(Object.values(S.info.spacing_layouts).flatMap((o) => Object.keys(o)));
-    const layout = Object.fromEntries(Object.entries(S.project.layout).filter(([key]) => !spacingKeys.has(key)));
+    // Werte, die das Druckprofil setzt (Abstand, Papier, Raster, Qualität), gehören nicht ins Standard-Layout
+    const skip = new Set([...Object.values(S.info.spacing_layouts).flatMap((o) => Object.keys(o)), 'paper', 'borderless', 'rotate_cards', 'cols', 'rows', 'quality']);
+    const layout = Object.fromEntries(Object.entries(S.project.layout).filter(([key]) => !skip.has(key)));
     S.settings = await guard(() => api('PATCH', '/api/settings', { default_layout: layout }), 'Als Standard gespeichert') || S.settings;
   },
   'print-dialog': openPrintDialog,
@@ -1854,13 +1929,9 @@ const ACTIONS = {
 
 function setupGlobalEvents() {
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) showView(b.dataset.view); });
-  $('#pill-printer').onclick = () => showView('printer');
-  $('#seg-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
-  // Drucker-Umschalter im Reiter "Drucker" (im Druckdialog kümmert sich der Dialog selbst darum)
-  $('#view-printer').addEventListener('click', (e) => { const b = e.target.closest('[data-setmode]'); if (b) setMode(b.dataset.setmode); });
-  $('#seg-spacing').addEventListener('click', (e) => { const b = e.target.closest('[data-spacing]'); if (b) setSpacing(b.dataset.spacing); });
-  $('#pill-calib').onclick = () => showView('calibration');
+  setupPPEvents();
   document.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-goto-printer]')) { e.preventDefault(); showView('printer'); return; }
     const a = e.target.closest('[data-action]');
     if (a && ACTIONS[a.dataset.action]) { e.preventDefault(); await ACTIONS[a.dataset.action](); return; }
     if (a && a.dataset.action && (a.dataset.action.startsWith('cal-') || a.dataset.action.startsWith('cut-'))) { e.preventDefault(); await calibAction(a.dataset.action); return; }
@@ -1908,7 +1979,7 @@ function setupGlobalEvents() {
   });
   // Zustand der "Erweitert"-Bereiche merken (toggle steigt nicht auf -> capture)
   document.addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.adv) lsSet(`layoutAdv-${d.dataset.adv}`, d.open ? '1' : '0'); }, true);
-  setInterval(() => { if (S.view === 'printer') renderJobs(); else refreshPrinterPill(); }, 15000);
+  setInterval(() => { if (S.view === 'printer') renderJobs(); else refreshPrinterTab(); }, 15000);
 }
 
 async function init() {
@@ -1916,14 +1987,9 @@ async function init() {
   S.settings = await api('GET', '/api/settings');
   // Browser-Einstellungen: localStorage, sonst die hinterlegten Standardwerte (settings.ui)
   const ui = S.settings.ui || {};
-  const bool = (k, d) => { const v = lsGet(k); return v === null ? (k in ui ? !!ui[k] : d) : v === '1'; };
   S.zoom = Number(lsGet('zoom')) || Number(ui.zoom) || 1;
-  S.showCuts = bool('showCuts', true);
-  S.showBleed = bool('showBleed', true);
   $('#zoom').value = S.zoom;
-  $('#toggle-cuts').checked = S.showCuts;
-  $('#toggle-bleed').checked = S.showBleed;
-  renderSwitches();
+  renderPPNav();
   await Promise.all([loadCards(), loadProjects(), loadCalibration()]);
   const last = S.settings.last_project && S.projects.find((p) => p.id === S.settings.last_project) ? S.settings.last_project : S.projects[0].id;
   setupGlobalEvents();
@@ -1931,10 +1997,11 @@ async function init() {
   setupLibraryEvents();
   setupCalibrationEvents();
   await openProject(last);
-  let v = 'editor';
-  v = lsGet('view') || ui.view || 'editor';
+  let v = lsGet('view') || ui.view || 'editor';
+  if (v === 'calibration') v = 'printer';  // Kalibrierung ist jetzt Teil des Reiters "Drucker"
+  if (!$(`#view-${v}`)) v = 'editor';
   showView(v);
-  refreshPrinterPill();
+  refreshPrinterTab();
 }
 
 init().catch((e) => { console.error(e); toast(`Fehler beim Laden: ${e.message}`, 'bad', 15000); });
