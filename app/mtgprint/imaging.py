@@ -160,6 +160,25 @@ def image_size(path: Path) -> tuple[int, int]:
         return im.size
 
 
+def pixel_hash(data: bytes | Path) -> str:
+    """Kennung des Bildinhalts unabhängig von der Datei: gleiche Pixel (nach EXIF-Drehung)
+    und gleiches Farbprofil ergeben denselben Wert – auch wenn sich Metadaten, Dateiname oder
+    PNG-Kompression unterscheiden."""
+    src = io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data
+    with Image.open(src) as raw:
+        icc = raw.info.get("icc_profile") or b""
+        im = ImageOps.exif_transpose(raw)
+        has_alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+        im = im.convert("RGBA" if has_alpha else "RGB")
+        if has_alpha and im.getchannel("A").getextrema() == (255, 255):
+            im = im.convert("RGB")  # vollständig deckender Alphakanal = kein Alphakanal
+        h = hashlib.sha1()
+        h.update(f"{im.mode}:{im.width}x{im.height}:".encode())
+        h.update(hashlib.sha1(icc).digest())
+        h.update(im.tobytes())
+    return h.hexdigest()[:20]
+
+
 def _to_srgb(im: Image.Image) -> Image.Image:
     icc = im.info.get("icc_profile")
     if icc and im.mode in ("RGB", "RGBA", "CMYK"):

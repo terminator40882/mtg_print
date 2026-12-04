@@ -14,6 +14,9 @@ from . import calibration, config, symbols
 from .layout import DEFAULT_LAYOUT, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
+# Für Lesen-Ändern-Schreiben der Kartenbibliothek (cards.json): parallele Uploads/Importe
+# dürfen sich gegenseitig keine Karten überschreiben.
+cards_lock = threading.RLock()
 
 # Mitgelieferte Standardwerte (Format = Export aus "Einstellungen → Konfiguration
 # exportieren"). Werden über DEFAULT_SETTINGS gelegt; eine vorhandene
@@ -300,18 +303,26 @@ def delete_project(pid: str) -> None:
             path.unlink()
 
 
-def remove_card_from_projects(card_id: str) -> int:
+def replace_cards_in_projects(mapping: dict[str, str | None]) -> int:
+    """Karten-IDs in allen Projekten ersetzen (``None`` = Slot leeren). Gibt die Anzahl
+    geänderter Slots zurück."""
     n = 0
+    if not mapping:
+        return 0
     with _lock:
         for meta in list_projects():
             p = get_project(meta["id"])
             changed = False
             for page in p["pages"]:
                 for i, s in enumerate(page):
-                    if s == card_id:
-                        page[i] = None
+                    if s in mapping:
+                        page[i] = mapping[s]
                         changed = True
                         n += 1
             if changed:
                 save_project(p)
     return n
+
+
+def remove_card_from_projects(card_id: str) -> int:
+    return replace_cards_in_projects({card_id: None})

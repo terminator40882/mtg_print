@@ -393,6 +393,64 @@ function renderPages() {
   }).join('');
   $('#pages').innerHTML = html + `<div class="page-wrap"><div class="page-head"><b>&nbsp;</b></div>
     <button class="btn" data-action="add-page" style="width:${W}px;height:${H}px;border-style:dashed;font-size:16px;color:var(--muted)">+ Seite hinzufügen</button></div>`;
+  applyFind();
+}
+
+// Nur die Auswahl-Markierung umsetzen (statt alle Seiten samt Bildern neu aufzubauen)
+function updateSelection({ scroll = false } = {}) {
+  $$('#pages .slot-hit.sel').forEach((el) => el.classList.remove('sel'));
+  $$('#pages .page.current').forEach((el) => el.classList.remove('current'));
+  if (S.sel) {
+    const el = $(`#pages .slot-hit[data-p="${S.sel.p}"][data-s="${S.sel.s}"]`);
+    if (el) {
+      el.classList.add('sel');
+      el.closest('.page').classList.add('current');
+      if (scroll) el.scrollIntoView({ block: scroll === 'center' ? 'center' : 'nearest', inline: 'nearest' });
+    }
+  }
+  renderSlotPanel();
+}
+
+// ------------------------------------------------------------------ Strg+F: Karten in den Bögen suchen
+const FIND = { q: '', hits: [], idx: -1 };
+function cardMatches(card, q) {
+  return !!card && (card.name.toLowerCase().includes(q) || (card.original_name || '').toLowerCase().includes(q));
+}
+function applyFind() {
+  const q = FIND.q.trim().toLowerCase();
+  FIND.hits = [];
+  $$('#pages .slot-hit').forEach((el) => {
+    const p = +el.dataset.p, s = +el.dataset.s;
+    const hit = !!q && cardMatches(S.cardMap[S.project.pages[p] && S.project.pages[p][s]], q);
+    if (hit) FIND.hits.push({ p, s });
+    el.classList.toggle('hit', hit);
+    el.classList.toggle('miss', !!q && !hit);
+    el.classList.remove('hit-cur');
+  });
+  if (FIND.idx >= FIND.hits.length) FIND.idx = FIND.hits.length - 1;
+  const cur = FIND.hits[FIND.idx];
+  if (cur) $(`#pages .slot-hit[data-p="${cur.p}"][data-s="${cur.s}"]`).classList.add('hit-cur');
+  const cnt = $('#find-count');
+  if (cnt) cnt.textContent = q ? (FIND.hits.length ? `${FIND.idx + 1 || 0}/${FIND.hits.length}` : 'keine Treffer') : '';
+}
+function findStep(dir) {
+  if (!FIND.hits.length) return;
+  FIND.idx = (FIND.idx + dir + FIND.hits.length) % FIND.hits.length;
+  S.sel = { ...FIND.hits[FIND.idx] };
+  applyFind();
+  updateSelection({ scroll: 'center' });
+}
+function openFind() {
+  const bar = $('#sheet-find');
+  bar.hidden = false;
+  const inp = $('#find-in');
+  inp.focus(); inp.select();
+}
+function closeFind() {
+  $('#sheet-find').hidden = true;
+  FIND.q = ''; FIND.idx = -1;
+  $('#find-in').value = '';
+  applyFind();
 }
 
 function renderSummary() {
@@ -432,41 +490,58 @@ function renderSlotPanel() {
 
 // ------------------------------------------------------------------ Layout-Formular (Projekt & Standard)
 function layoutFormHTML(l, prefix) {
-  const num = (key, label, step = 0.1, unit = 'mm', note = '') => `
+  // dep: Zeile nur zeigen, wenn die Bedingung zutrifft (siehe syncLayoutForm)
+  const row = (inner, dep = '') => `<div class="row"${dep ? ` data-dep="${dep}"` : ''}>${inner}</div>`;
+  const num = (key, label, step = 0.1, unit = 'mm', note = '', dep = '') => row(`
     <label for="${prefix}-${key}">${label}</label>
     <div class="unit"><input type="number" id="${prefix}-${key}" data-key="${key}" step="${step}" value="${l[key]}"> ${unit}</div>
-    ${note ? `<div class="note">${note}</div>` : ''}`;
-  const chk = (key, label) => `<label class="chk full"><input type="checkbox" data-key="${key}" ${l[key] ? 'checked' : ''}> ${label}</label>`;
+    ${note ? `<div class="note">${note}</div>` : ''}`, dep);
+  const chk = (key, label, dep = '') => row(`<label class="chk full"><input type="checkbox" data-key="${key}" ${l[key] ? 'checked' : ''}> ${label}</label>`, dep);
+  const adv = lsGet(`layoutAdv-${prefix}`) === '1';
   return `<div class="form" data-layout-form="${prefix}">
-    <h4>Papier & Karten</h4>
     <div class="full btn-row" style="flex-wrap:wrap">${Object.entries(S.info.presets).map(([k, p]) => `<button type="button" class="btn small" data-preset="${k}">${esc(p.label)}</button>`).join('')}</div>
     <label>Papier</label><select data-key="paper">${S.info.papers.map((p) => `<option value="${p}" ${p === l.paper ? 'selected' : ''}>${esc(S.info.paper_labels[p] || p)}</option>`).join('')}</select>
-    ${chk('borderless', 'Randlos drucken')}
-    <div class="note">Randlos nur für Fotopapier sinnvoll (13×18: 2×2 Karten). Dafür ein eigenes Kalibrierprofil anlegen – randlos kann der Drucker minimal vergrößern.</div>
-    ${chk('rotate_cards', 'Karten quer (90° gedreht) platzieren')}
-    ${num('card_w', 'Kartenbreite')}
-    ${num('card_h', 'Kartenhöhe', 0.1, 'mm', 'Original Magic: 63 × 88 mm')}
-    ${num('cols', 'Spalten', 1, '', '')}
-    ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
-    <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''}</div>
-    <div class="note">Wird oben in der Navbar umgeschaltet und gilt für alle Projekte. Nahtlos = Karten stoßen aneinander (8 Schnitte). Maximaler Abstand = Blatt in gleich große Felder geteilt, jede Karte mittig – zwischen den Karten doppelt so viel Platz wie zum Blattrand. Schmal = 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) / 9,6 mm senkrecht, nur 0,4 mm Bleed (auch außen, um die runden Ecken herum), ohne Schnittmarken, A4: 3 × 3 Karten.</div>
-    <h4>Bleed & Position</h4>
-    ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
-    ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
-    ${num('offset_x', 'Raster-Versatz X')}
-    ${num('offset_y', 'Raster-Versatz Y', 0.1, 'mm', 'Bewusste Verschiebung. Druckerfehler bitte über „Kalibrierung“ ausgleichen.')}
-    <h4>Schnittmarken & Ausgabe</h4>
-    ${chk('cut_marks', 'Schnittmarken im Rand drucken')}
+    ${row(`<label class="chk full"><input type="checkbox" data-key="borderless" ${l.borderless ? 'checked' : ''}> Randlos drucken</label>
+      <div class="note">Nur für Fotopapier sinnvoll – dafür ein eigenes Kalibrierprofil anlegen.</div>`, 'borderless')}
+    <label>Abstand</label><div><b>${esc(spacingLabel())}</b>${S.geo ? ` <span class="muted">(${gapText(S.geo.gap_x, S.geo.gap_y)})</span>` : ''} <span class="muted" title="Wird oben in der Navbar umgeschaltet und gilt für alle Projekte.">· Navbar</span></div>
+    ${chk('cut_marks', 'Schnittmarken drucken')}
     ${l.hide_cut_marks ? '<div class="note">Im Abstand-Modus „Schmal“ werden keine Schnittmarken gedruckt.</div>' : ''}
-    ${num('cut_mark_len', 'Markenlänge', 0.5, 'mm', '0 = bis zum Blattrand (ideal für Schneidemaschinen)')}
-    ${num('cut_mark_width', 'Linienstärke', 0.05)}
-    ${num('cut_mark_gap', 'Abstand z. Bild', 0.1)}
-    ${chk('page_label', 'Projektname/Seitenzahl in den Rand drucken')}
     <label>Bildqualität</label><select data-key="quality">
-      <option value="high" ${l.quality === 'high' ? 'selected' : ''}>Hoch (max. 1200 DPI, JPEG 95)</option>
+      <option value="high" ${l.quality === 'high' ? 'selected' : ''}>Hoch (max. 1200 DPI)</option>
       <option value="original" ${l.quality === 'original' ? 'selected' : ''}>Original (verlustfrei, große PDFs)</option>
       <option value="standard" ${l.quality === 'standard' ? 'selected' : ''}>Standard (max. 600 DPI, kleiner)</option>
-    </select></div>`;
+    </select>
+    <details class="adv full" data-adv="${prefix}" ${adv ? 'open' : ''}><summary>Erweitert</summary><div class="form">
+      <h4>Karten &amp; Raster</h4>
+      ${chk('rotate_cards', 'Karten quer (90° gedreht) platzieren')}
+      ${num('card_w', 'Kartenbreite')}
+      ${num('card_h', 'Kartenhöhe', 0.1, 'mm', 'Original Magic: 63 × 88 mm')}
+      ${num('cols', 'Spalten', 1, '', '')}
+      ${num('rows', 'Zeilen', 1, '', '0 = automatisch (A4 → 3 × 3)')}
+      <h4>Bleed &amp; Position</h4>
+      ${num('outer_bleed', 'Außen-Bleed', 0.1, 'mm', 'Bild ragt an den Außenkanten so weit über die Schnittlinie.')}
+      ${num('synthetic_bleed', 'Künstl. Bleed', 0.1, 'mm', 'Für Bilder ohne Padding (Randpixel werden verlängert).')}
+      ${num('offset_x', 'Raster-Versatz X')}
+      ${num('offset_y', 'Raster-Versatz Y', 0.1, 'mm', 'Bewusste Verschiebung. Druckerfehler über „Kalibrierung“ ausgleichen.')}
+      <h4 data-dep="marks">Schnittmarken</h4>
+      ${num('cut_mark_len', 'Markenlänge', 0.5, 'mm', '0 = bis zum Blattrand (ideal für Schneidemaschinen)', 'marks')}
+      ${num('cut_mark_width', 'Linienstärke', 0.05, 'mm', '', 'marks')}
+      ${num('cut_mark_gap', 'Abstand z. Bild', 0.1, 'mm', '', 'marks')}
+      <h4>Ausgabe</h4>
+      ${chk('page_label', 'Projektname/Seitenzahl in den Rand drucken')}
+    </div></details></div>`;
+}
+
+// Nur relevante Felder zeigen: Randlos nur bei Fotopapier, Marken-Details nur mit Schnittmarken
+function syncLayoutForm(root, layout) {
+  const form = root && $('[data-layout-form]', root);
+  if (!form) return;
+  const v = readLayoutForm(form);
+  const show = {
+    borderless: v.paper === '13x18' || v.borderless,
+    marks: v.cut_marks && !(layout && layout.hide_cut_marks),
+  };
+  $$('[data-dep]', form).forEach((el) => { el.hidden = !show[el.dataset.dep]; });
 }
 
 function readLayoutForm(root) {
@@ -482,12 +557,14 @@ function readLayoutForm(root) {
 
 function renderProjectLayout() {
   const box = $('#project-layout');
-  if (box.contains(document.activeElement)) return; // nicht während der Eingabe neu zeichnen
+  if (box.contains(document.activeElement)) return syncLayoutForm(box, S.project.layout); // nicht während der Eingabe neu zeichnen
   box.innerHTML = layoutFormHTML(S.project.layout, 'pl');
+  syncLayoutForm(box, S.project.layout);
 }
 
 let layoutTimer = null;
 function onProjectLayoutChange() {
+  syncLayoutForm($('#project-layout'), S.project.layout);
   clearTimeout(layoutTimer);
   layoutTimer = setTimeout(async () => {
     const layout = readLayoutForm($('#project-layout'));
@@ -513,7 +590,7 @@ function setupEditorEvents() {
     const pa = e.target.closest('[data-page-act]');
     if (pa) return pageAction(pa.dataset.pageAct, +pa.dataset.p);
     const s = slotFromEl(e.target);
-    if (s) { S.sel = s; renderPages(); renderSlotPanel(); }
+    if (s) { S.sel = s; updateSelection(); }
   });
   pages.addEventListener('dblclick', (e) => {
     const s = slotFromEl(e.target);
@@ -546,18 +623,18 @@ function setupEditorEvents() {
     e.preventDefault();
     e.stopPropagation();
     if (cardId) {
+      S.sel = to;
       mutate((pg) => { pg[to.p][to.s] = cardId; });
     } else {
       const [fp, fs] = from.split(':').map(Number);
       if (fp === to.p && fs === to.s) return;
+      S.sel = to;
       mutate((pg) => {
         const a = pg[fp][fs];
         if (e.altKey || e.ctrlKey) pg[to.p][to.s] = a;
         else { pg[fp][fs] = pg[to.p][to.s]; pg[to.p][to.s] = a; }
       });
     }
-    S.sel = to;
-    renderPages(); renderSlotPanel();
   });
 
   const side = $('#side-lib');
@@ -610,15 +687,32 @@ function setupEditorEvents() {
   $('#project-layout').addEventListener('input', onProjectLayoutChange);
   $('#project-layout').addEventListener('change', onProjectLayoutChange);
   $('#project-select').addEventListener('change', async (e) => { await flushSave(); openProject(e.target.value); });
-  $('#lib-search').addEventListener('input', (e) => { S.filter = e.target.value; renderSideLib(); });
+  $('#lib-search').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search2').value = S.filter; renderSideLib(); });
+  const findIn = $('#find-in');
+  findIn.addEventListener('input', () => { FIND.q = findIn.value; FIND.idx = -1; applyFind(); if (FIND.hits.length) findStep(1); });
+  findIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); findIn.select(); }
+  });
+  $('#sheet-find').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-find]');
+    if (!b) return;
+    if (b.dataset.find === 'close') closeFind(); else findStep(Number(b.dataset.find));
+  });
   $('#toggle-cuts').addEventListener('change', (e) => { S.showCuts = e.target.checked; lsSet('showCuts', S.showCuts ? '1' : '0'); renderPages(); });
   $('#toggle-bleed').addEventListener('change', (e) => { S.showBleed = e.target.checked; lsSet('showBleed', S.showBleed ? '1' : '0'); renderPages(); });
   $('#zoom').addEventListener('input', (e) => { S.zoom = +e.target.value; lsSet('zoom', S.zoom); renderPages(); });
 
   document.addEventListener('keydown', (e) => {
+    const ctrl = e.ctrlKey || e.metaKey;
+    // Strg+F: im Editor die Bögen durchsuchen, in der Bibliothek das Suchfeld
+    if (ctrl && e.key.toLowerCase() === 'f' && !$('.modal-bg')) {
+      if (S.view === 'editor') { e.preventDefault(); return openFind(); }
+      if (S.view === 'library') { e.preventDefault(); $('#lib-search2').focus(); $('#lib-search2').select(); return; }
+    }
     if (S.view !== 'editor' || $('.modal-bg')) return;
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-    const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); return undo(); }
     if ((ctrl && e.key.toLowerCase() === 'y') || (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')) { e.preventDefault(); return redo(); }
     if (!S.sel) return;
@@ -630,9 +724,7 @@ function setupEditorEvents() {
       e.preventDefault();
       idx = Math.min(total - 1, Math.max(0, idx + move));
       S.sel = { p: Math.floor(idx / per), s: idx % per };
-      renderPages(); renderSlotPanel();
-      const el = $(`.slot-hit[data-p="${S.sel.p}"][data-s="${S.sel.s}"]`);
-      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      updateSelection({ scroll: true });
       return;
     }
     const { p, s } = S.sel;
@@ -700,6 +792,9 @@ function setupLibraryEvents() {
     renderLibrary();
   });
   $('#lib-search2').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search').value = S.filter; renderLibrary(); });
+  const sl = $('#settings-layout');
+  sl.addEventListener('change', () => syncLayoutForm(sl));
+  sl.addEventListener('input', () => syncLayoutForm(sl));
   $('#bulk-bleed').innerHTML = Object.entries(S.info.bleed_modes).filter(([k]) => k !== 'custom').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   $('#bulk-wm').innerHTML = Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
 }
@@ -727,20 +822,21 @@ function openCardDetail(id) {
     <div class="form" id="cd-form">
       <label>Name</label><input type="text" id="cd-name" value="${esc(c.name)}" autofocus>
       <label>Padding</label><select id="cd-mode">${modes}</select>
-      <label>Eigene Breite</label><div class="unit"><input type="number" id="cd-mm" step="0.05" value="${c.bleed_mm ?? 3}"> mm pro Seite</div>
+      <div class="row" id="cd-mm-row"><label>Eigene Breite</label><div class="unit"><input type="number" id="cd-mm" step="0.05" value="${c.bleed_mm ?? 3}"> mm pro Seite</div></div>
       <label>Drehung</label><select id="cd-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${r === c.rotation ? 'selected' : ''}>${r}°</option>`).join('')}</select>
       <label class="chk full"><input type="checkbox" id="cd-corners" ${c.fill_corners ? 'checked' : ''}> Transparente (runde) Ecken mit Randfarbe füllen</label>
-      <label>Künstl. Bleed</label><select id="cd-fill"><option value="edge" ${c.bleed_fill !== 'mirror' ? 'selected' : ''}>Randpixel verlängern</option><option value="mirror" ${c.bleed_fill === 'mirror' ? 'selected' : ''}>Spiegeln</option></select>
-      <div class="note">Gilt nur für Bilder ohne Padding.</div>
+      <div class="row" id="cd-fill-row"><label>Künstl. Bleed</label><select id="cd-fill"><option value="edge" ${c.bleed_fill !== 'mirror' ? 'selected' : ''}>Randpixel verlängern</option><option value="mirror" ${c.bleed_fill === 'mirror' ? 'selected' : ''}>Spiegeln</option></select>
+      <div class="note">Bild ohne Padding: so wird der Rand nach außen ergänzt.</div></div>
       <label>Wasserzeichen</label><select id="cd-wm">${Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}" ${k === (c.watermark || 'auto') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <div class="note">Schrift/Logos im schwarzen Rand unten rechts (z.B. „mpcautofill.com“, „Playtest Card – Not For Sale“).
         ${c.watermark_box ? '<b>Erkannt und geschwärzt</b> (rot markiert).' : (c.watermark === 'off' ? 'Aus.' : 'Nichts erkannt.')}
         ${c.symbol_box ? ' Symbol eingesetzt (grün markiert).' : ''}</div>
       <div class="full muted" style="font-size:12px;line-height:1.6">
-        Datei: ${esc(c.original_name)}<br>${c.w} × ${c.h} px · effektiv <b>${c.dpi} DPI</b><br>
+        ${c.w} × ${c.h} px · effektiv <b>${c.dpi} DPI</b> · Die gestrichelte Linie zeigt die spätere Schnittkante.</div>
+      <details class="adv full"><summary>Details</summary><div class="muted" style="font-size:12px;line-height:1.6">
+        Datei: ${esc(c.original_name)}<br>
         Seitenverhältnis spricht für: <b>${c.suggested_mode === 'none' ? 'ohne Padding' : 'mit Padding (MPC)'}</b><br>
-        Erkannte Konvention: <b>${esc(c.detected_convention || '–')}</b> · ${c.detected_dpi || '?'} DPI (Achsen-Abweichung ${fmt(c.detected_mismatch_pct ?? 0, 3)} %)<br>
-        Die gestrichelte Linie zeigt die spätere Schnittkante.</div>
+        Erkannte Konvention: <b>${esc(c.detected_convention || '–')}</b> · ${c.detected_dpi || '?'} DPI (Achsen-Abweichung ${fmt(c.detected_mismatch_pct ?? 0, 3)} %)</div></details>
     </div></div>`;
   modal({
     title: 'Bild-Einstellungen', body, wide: true,
@@ -763,7 +859,12 @@ function openCardDetail(id) {
         Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
         $('#cd-prev', bg).appendChild(m);
       }
-      const toggleMm = () => { $('#cd-mm', bg).disabled = $('#cd-mode', bg).value !== 'custom'; };
+      // nur relevante Felder: eigene Breite nur bei "Eigene Breite", künstl. Bleed nur ohne Padding
+      const toggleMm = () => {
+        const mode = $('#cd-mode', bg).value;
+        $('#cd-mm-row', bg).hidden = mode !== 'custom';
+        $('#cd-fill-row', bg).hidden = !(mode === 'none' || c.synthetic_bleed);
+      };
       $('#cd-mode', bg).addEventListener('change', toggleMm); toggleMm();
     },
     buttons: [
@@ -810,84 +911,150 @@ function bleedRadioHTML(selected) {
     ${k === 'custom' ? '<input type="number" id="up-mm" step="0.05" style="width:80px" value="3"> mm' : ''}<small>${hints[k]}</small></label>`).join('')}</div>`;
 }
 
-function openUpload(preFiles = null) {
+// Dateien nach Art sortieren: Bilder/ZIP (Upload), MPC-Fill-XML (Import), Rest (ignoriert)
+const UPLOAD_RE = /\.(png|jpe?g|webp|bmp|tiff?|gif|zip)$/i;
+const XML_RE = /\.xml$/i;
+function splitFiles(list) {
+  const out = { images: [], xml: [], other: [] };
+  [...(list || [])].forEach((f) => {
+    if (UPLOAD_RE.test(f.name)) out.images.push(f);
+    else if (XML_RE.test(f.name)) out.xml.push(f);
+    else out.other.push(f);
+  });
+  return out;
+}
+
+// Offener Dialog, der gezogene Dateien annimmt (Upload / MPC-Import); sonst null
+let dropHandler = null;
+
+function handleDroppedFiles(files) {
+  const { images, xml, other } = splitFiles(files);
+  if (other.length) {
+    const names = other.slice(0, 3).map((f) => f.name).join(', ');
+    toast(`${other.length} Datei(en) ignoriert – nur Bilder, ZIP oder MPC-Fill-XML: ${names}${other.length > 3 ? ' …' : ''}`, 'bad', 7000);
+  }
+  if (dropHandler) return dropHandler(images, xml);
+  if ($('.modal-bg')) return toast('Bitte zuerst den offenen Dialog schließen');
+  if (!images.length && !xml.length) {
+    if (!other.length) toast('Keine Dateien erkannt – bitte Dateien (nicht Links oder Bilder aus dem Browser) ziehen', 'bad', 7000);
+    return;
+  }
+  if (images.length) openUpload(images, xml[0] || null);
+  else openMpcImport(xml[0]);
+}
+
+function openUpload(preFiles = null, preXml = null) {
   const d = S.settings.upload_defaults;
-  let files = preFiles ? [...preFiles] : [];
+  const files = [];
+  let xmlFile = preXml;
   const body = `
-    <div class="dropzone" id="up-drop"><b>Dateien hierher ziehen</b> oder klicken<br><small>PNG, JPG, WEBP … oder ZIP-Archiv · auch ganze Ordner</small></div>
+    <div class="dropzone" id="up-drop"><b>Dateien hierher ziehen</b> oder klicken<br><small>PNG, JPG, WEBP … oder ZIP-Archiv · auch ganze Ordner · MPC-Fill-XML</small></div>
     <div style="display:flex;gap:8px;margin-top:8px">
       <button class="btn small" id="up-pick">Dateien wählen</button><button class="btn small" id="up-pick-dir">Ordner wählen</button>
       <span id="up-count" class="muted" style="margin-left:auto"></span></div>
-    <input type="file" id="up-files" multiple accept="image/*,.zip" hidden>
+    <div id="up-xml"></div>
+    <input type="file" id="up-files" multiple accept="image/*,.zip,.xml" hidden>
     <input type="file" id="up-dir" webkitdirectory multiple hidden>
     <h4 style="margin:16px 0 4px">Haben die Bilder ein Padding (Bleed)?</h4>
     ${bleedRadioHTML(d.bleed_mode)}
     <div class="form" style="margin-top:12px">
-      <label class="chk full"><input type="checkbox" id="up-corners" ${d.fill_corners ? 'checked' : ''}> Runde/transparente Ecken mit Randfarbe füllen</label>
-      <label class="chk full"><input type="checkbox" id="up-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat-Bilder automatisch hochkant drehen</label>
-      <label class="chk full"><input type="checkbox" id="up-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand (unten rechts) automatisch schwärzen</label>
-      <label class="chk full"><input type="checkbox" id="up-place" ${S.project ? 'checked' : ''}> Direkt ins Projekt „${esc(S.project ? S.project.name : '')}“ einfügen</label>
-      <label>Anzahl je Karte</label><input type="number" id="up-qty" min="1" max="99" value="1">
+      <label class="chk full"><input type="checkbox" id="up-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand automatisch schwärzen</label>
+      <label class="chk full" id="up-place-row"><input type="checkbox" id="up-place" ${S.project ? 'checked' : ''}> Direkt ins Projekt „${esc(S.project ? S.project.name : '')}“ einfügen</label>
+      <div class="row" id="up-qty-row"><label>Anzahl je Karte</label><input type="number" id="up-qty" min="1" max="99" value="1"></div>
+      <details class="adv full"><summary>Erweitert</summary><div class="form">
+        <label class="chk full"><input type="checkbox" id="up-corners" ${d.fill_corners ? 'checked' : ''}> Runde/transparente Ecken mit Randfarbe füllen</label>
+        <label class="chk full"><input type="checkbox" id="up-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat-Bilder automatisch hochkant drehen</label>
+      </div></details>
     </div>
     <div class="progress" hidden id="up-prog"><div></div></div>`;
   modal({
     title: 'Karten hochladen', body,
     onOpen: (bg) => {
-      const count = () => { $('#up-count', bg).textContent = files.length ? `${files.length} Datei(en) bereit` : ''; };
-      count();
-      const add = (list) => { files.push(...[...list].filter((f) => /\.(png|jpe?g|webp|bmp|tiff?|gif|zip)$/i.test(f.name))); count(); };
+      const sync = () => {
+        $('#up-count', bg).textContent = files.length ? `${files.length} Datei(en) bereit` : '';
+        $('#up-xml', bg).innerHTML = xmlFile ? `<div class="alert info" style="margin-top:8px">MPC-Fill-XML <b>${esc(xmlFile.name)}</b> erkannt –
+          nach dem Hochladen werden Reihenfolge und Anzahl daraus ins Projekt übernommen.</div>` : '';
+        // Mit XML bestimmt die Bestellung die Platzierung -> "direkt einfügen" entfällt
+        $('#up-place-row', bg).hidden = !!xmlFile;
+        $('#up-qty-row', bg).hidden = !!xmlFile || !$('#up-place', bg).checked;
+      };
+      const add = (list) => {
+        const { images, xml, other } = splitFiles(list);
+        const known = new Set(files.map((f) => `${f.name}|${f.size}`));
+        images.forEach((f) => { if (!known.has(`${f.name}|${f.size}`)) files.push(f); });
+        if (xml.length) xmlFile = xml[0];
+        if (other.length) toast(`${other.length} Datei(en) ignoriert (kein Bild/ZIP/XML)`, 'bad');
+        sync();
+      };
+      add(preFiles || []);
+      dropHandler = (images, xml) => add([...images, ...xml]);
       const drop = $('#up-drop', bg);
       drop.onclick = () => $('#up-files', bg).click();
       $('#up-pick', bg).onclick = () => $('#up-files', bg).click();
       $('#up-pick-dir', bg).onclick = () => $('#up-dir', bg).click();
-      $('#up-files', bg).onchange = (e) => add(e.target.files);
-      $('#up-mm', bg).addEventListener('focus', () => { $('input[name=bleed][value=custom]', bg).checked = true; });
-      $('#up-dir', bg).onchange = (e) => add(e.target.files);
-      drop.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.add('over'); });
+      $('#up-files', bg).onchange = (e) => { add(e.target.files); e.target.value = ''; };
+      $('#up-dir', bg).onchange = (e) => { add(e.target.files); e.target.value = ''; };
+      $('#up-place', bg).onchange = sync;
+      const mmIn = $('#up-mm', bg);
+      if (mmIn) mmIn.addEventListener('focus', () => { $('input[name=bleed][value=custom]', bg).checked = true; });
+      // Hervorhebung; das Ablegen selbst erledigt der globale Drop-Handler (überall im Dialog)
+      drop.addEventListener('dragover', () => drop.classList.add('over'));
       drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-      drop.addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); add(await filesFromDrop(e.dataTransfer)); });
+      drop.addEventListener('drop', () => drop.classList.remove('over'));
     },
     buttons: [
       { label: 'Abbrechen' },
       {
         label: 'Hochladen', cls: 'primary', onClick: async (bg) => {
-          if (!files.length) { toast('Keine Dateien ausgewählt'); return false; }
+          if (!files.length && !xmlFile) { toast('Keine Dateien ausgewählt'); return false; }
+          const place = !xmlFile && $('#up-place', bg).checked && S.project;
           const opts = {
             bleed_mode: $('input[name=bleed]:checked', bg).value,
-            bleed_mm: $('#up-mm', bg).value,
+            bleed_mm: customMm(bg),
             fill_corners: $('#up-corners', bg).checked,
             auto_rotate: $('#up-rotate', bg).checked,
             watermark: $('#up-wm', bg).checked ? 'auto' : 'off',
-            project_id: $('#up-place', bg).checked && S.project ? S.project.id : '',
+            project_id: place ? S.project.id : '',
             quantity: $('#up-qty', bg).value || 1,
           };
-          await uploadFiles(files, opts, $('#up-prog', bg));
+          if (files.length) await uploadFiles(files, opts, $('#up-prog', bg));
+          if (xmlFile) {
+            const x = xmlFile;
+            setTimeout(() => openMpcImport(x, opts.bleed_mode), 0);  // nach dem Schließen dieses Dialogs
+          }
           return true;
         },
       },
     ],
-  });
+  }).then(() => { dropHandler = null; });
+  function customMm(bg) { const el = $('#up-mm', bg); return el ? el.value : 3; }
 }
 
 async function filesFromDrop(dt) {
-  // Unterstützt auch gezogene Ordner (webkitGetAsEntry)
-  const items = [...(dt.items || [])].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
-  if (!items.length) return [...dt.files];
+  // Alles synchron einsammeln: nach dem ersten await ist dataTransfer im Browser leer
+  const fallback = [...(dt.files || [])];
+  const entries = [...(dt.items || [])].filter((i) => i.kind === 'file')
+    .map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+  const sortByName = (l) => l.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+  if (!entries.length || entries.some((e) => !e)) return sortByName(fallback);
   const out = [];
   const walk = async (entry) => {
-    if (entry.isFile) out.push(await new Promise((res, rej) => entry.file(res, rej)));
-    else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      let batch;
-      do {
-        batch = await new Promise((res) => reader.readEntries(res));
-        for (const e of batch) await walk(e);
-      } while (batch.length);
+    try {
+      if (entry.isFile) out.push(await new Promise((res, rej) => entry.file(res, rej)));
+      else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        let batch;
+        do {
+          batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+          for (const e of batch) await walk(e);
+        } while (batch.length);
+      }
+    } catch (err) {
+      console.warn('Datei konnte nicht gelesen werden:', entry.fullPath, err);
     }
   };
-  for (const e of items) await walk(e);
-  out.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
-  return out;
+  for (const e of entries) await walk(e);
+  return sortByName(out.length ? out : fallback);
 }
 
 async function uploadFiles(files, opts, progEl) {
@@ -899,6 +1066,8 @@ async function uploadFiles(files, opts, progEl) {
     cur.push(f); size += f.size;
   }
   if (cur.length) chunks.push(cur);
+  const total = files.reduce((a, f) => a + f.size, 0) || 1;
+  let sent = 0;
   if (progEl) progEl.hidden = false;
   let added = 0, existing = 0, updated = 0, placed = 0;
   const errors = [];
@@ -909,37 +1078,52 @@ async function uploadFiles(files, opts, progEl) {
     try {
       const r = await api('POST', '/api/cards/upload', fd, true);
       added += r.added.length; existing += r.existing.length; updated += (r.updated || []).length; placed += r.placed; errors.push(...r.errors);
-    } catch (e) { errors.push(e.message); }
-    if (progEl) $('div', progEl).style.width = `${((i + 1) / chunks.length) * 100}%`;
+    } catch (e) { errors.push(`${chunks[i].map((f) => f.name).join(', ')}: ${e.message}`); }
+    sent += chunks[i].reduce((a, f) => a + f.size, 0);
+    if (progEl) $('div', progEl).style.width = `${(sent / total) * 100}%`;
   }
   await loadCards();
   if (S.project) await openProject(S.project.id, true);
   refreshView();
   toast(`${added} neu, ${existing} bereits vorhanden${updated ? ` (davon ${updated} mit neuen Padding-Einstellungen)` : ''}${placed ? `, ${placed} ins Projekt eingefügt` : ''}`, errors.length ? '' : 'ok', 6000);
-  if (errors.length) toast(`Fehler: ${errors.slice(0, 3).join(' | ')}${errors.length > 3 ? ' …' : ''}`, 'bad', 10000);
+  if (errors.length) {
+    modal({ title: `${errors.length} Fehler beim Hochladen`, body: `<ul class="desc">${errors.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>`, buttons: [{ label: 'OK', cls: 'primary' }] });
+  }
 }
 
 // ------------------------------------------------------------------ MPC-Fill-Import
-function openMpcImport() {
+function openMpcImport(preFile = null, bleedMode = null) {
+  let xmlFile = preFile;
   modal({
     title: 'MPC-Fill-Bestellung importieren',
-    body: `<p class="hint">Die XML-Datei aus MPC-Fill enthält Reihenfolge und Anzahl jeder Karte. Bilder werden über ihre Drive-ID im Dateinamen oder über den Namen zugeordnet – lade die Bilder also am besten vorher hoch.</p>
+    body: `<p class="hint">Die XML-Datei aus MPC-Fill enthält Reihenfolge und Anzahl jeder Karte. Bilder werden über ihre Drive-ID im Dateinamen oder über den Namen zugeordnet. Tipp: Bilder und XML einfach zusammen ins Fenster ziehen.</p>
       <div class="form">
-        <label>XML-Datei</label><input type="file" id="mx-file" accept=".xml,text/xml">
+        <label>XML-Datei</label><div><span id="mx-name"></span> <button class="btn small" id="mx-pick">Datei wählen…</button></div>
+        <input type="file" id="mx-file" accept=".xml,text/xml" hidden>
         <label class="chk full"><input type="checkbox" id="mx-replace" checked> Projektinhalt ersetzen (sonst anhängen)</label>
         <label class="chk full"><input type="checkbox" id="mx-dl"> Fehlende Bilder von Google Drive laden (benötigt Internet)</label>
         <label class="chk full"><input type="checkbox" id="mx-backs"> Individuelle Rückseiten (doppelseitige Karten) als eigene Karten anhängen</label>
       </div>`,
+    onOpen: (bg) => {
+      const show = () => { $('#mx-name', bg).innerHTML = xmlFile ? `<b>${esc(xmlFile.name)}</b>` : '<span class="muted">keine gewählt</span>'; };
+      show();
+      $('#mx-pick', bg).onclick = () => $('#mx-file', bg).click();
+      $('#mx-file', bg).onchange = (e) => { if (e.target.files[0]) xmlFile = e.target.files[0]; show(); };
+      dropHandler = (images, xml) => {
+        if (xml.length) { xmlFile = xml[0]; show(); }
+        if (images.length) toast('Bilder bitte über „Hochladen“ hinzufügen – hier nur die XML-Datei', 'bad');
+      };
+    },
     buttons: [{ label: 'Abbrechen' }, {
       label: 'Importieren', cls: 'primary', onClick: async (bg) => {
-        const f = $('#mx-file', bg).files[0];
-        if (!f) { toast('Bitte XML-Datei wählen'); return false; }
+        if (!xmlFile) { toast('Bitte XML-Datei wählen'); return false; }
         await flushSave();
         const fd = new FormData();
-        fd.append('file', f);
+        fd.append('file', xmlFile);
         fd.append('replace', $('#mx-replace', bg).checked);
         fd.append('download_missing', $('#mx-dl', bg).checked);
         fd.append('include_backs', $('#mx-backs', bg).checked);
+        fd.append('bleed_mode', bleedMode || S.settings.upload_defaults.bleed_mode || 'mpc');
         const r = await guard(() => api('POST', `/api/projects/${S.project.id}/import-mpcfill`, fd, true));
         if (!r) return false;
         await loadCards();
@@ -948,12 +1132,12 @@ function openMpcImport() {
         renderEditor();
         toast(`${r.placed} Karten platziert${r.downloaded.length ? `, ${r.downloaded.length} heruntergeladen` : ''}`, 'ok');
         if (r.missing.length) {
-          modal({ title: 'Nicht gefundene Karten', body: `<p>Diese Karten aus der XML konnten keinem Bild zugeordnet werden:</p><ul>${r.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>`, buttons: [{ label: 'OK', cls: 'primary' }] });
+          setTimeout(() => modal({ title: 'Nicht gefundene Karten', body: `<p>Diese Karten aus der XML konnten keinem Bild zugeordnet werden:</p><ul>${r.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul><p class="hint">Bilder hochladen und die XML erneut importieren – oder „Fehlende Bilder von Google Drive laden“ aktivieren.</p>`, buttons: [{ label: 'OK', cls: 'primary' }] }), 0);
         }
         return true;
       },
     }],
-  });
+  }).then(() => { dropHandler = null; });
 }
 
 // ------------------------------------------------------------------ PDF & Druck
@@ -976,7 +1160,7 @@ async function exportPdf(download) {
   toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}`, 'ok');
 }
 
-async function openPrintDialog() {
+async function openPrintDialog(keep = null) {
   await flushSave();
   await loadCalibration();
   const pr = await guard(() => api('GET', `/api/printer?project_id=${S.project.id}&printer=${curPrinter()}`));
@@ -1009,30 +1193,53 @@ async function openPrintDialog() {
     warn += `<div class="alert ok">Laut Drucker eingelegt: ${pc.loaded.map((m) => esc(m.name)).join(', ')} ✓</div>`;
   }
   if (!matching && pkey !== 'A4') warn += `<div class="alert info">Noch kein Kalibrierprofil für „${esc(pkey)}“. Tipp: unter Kalibrierung eins für dieses Papier anlegen.</div>`;
-  const body = `${warn}
+  const k = keep || {};
+  const pgSel = k.pages ?? '';
+  const moreOpen = ready && !pr.effective.PageSize;
+  const body = `<div class="form"><label>Drucker</label><div>${modeSwitchHTML()}</div></div>${warn}
     <div class="form">
       <label>Seiten</label>
       <div class="radio-list" style="margin:0">
-        <label><input type="radio" name="pr-pages" value="" checked> Alle (${S.project.pages.length})</label>
-        <label><input type="radio" name="pr-pages" value="${curPage}"> Aktuelle Seite (${curPage})</label>
-        <label><input type="radio" name="pr-pages" value="custom"> Auswahl <input type="text" id="pr-custom" placeholder="z.B. 1-3,5" style="width:120px"></label>
+        <label><input type="radio" name="pr-pages" value="" ${pgSel === '' ? 'checked' : ''}> Alle (${S.project.pages.length})</label>
+        <label><input type="radio" name="pr-pages" value="${curPage}" ${pgSel === String(curPage) ? 'checked' : ''}> Aktuelle Seite (${curPage})</label>
+        <label><input type="radio" name="pr-pages" value="custom" ${pgSel === 'custom' ? 'checked' : ''}> Auswahl <input type="text" id="pr-custom" placeholder="z.B. 1-3,5" style="width:120px" value="${esc(k.custom || '')}"></label>
       </div>
-      <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="1">
+      <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="${k.copies || 1}">
       <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
-      ${optSel('MediaType')}${optSel('cupsPrintQuality')}${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
-      ${pr.monochrome ? '<div class="alert info">Laserdrucker: Druck <b>nur in Schwarz/Graustufen</b> – es wird kein Farbtoner verwendet.</div>' : ''}
-      <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
-      <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
+      ${optSel('MediaType')}${optSel('cupsPrintQuality')}
+      ${pr.monochrome ? '<div class="note">Laserdrucker: nur Schwarz/Graustufen – kein Farbtoner.</div>' : ''}
+      <details class="adv full" ${moreOpen ? 'open' : ''}><summary>Weitere Optionen</summary><div class="form">
+        ${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
+        <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
+        <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
+      </div></details>
     </div>`;
   modal({
-    title: `Drucken: ${S.project.name} → ${printerLabel()}${isFoil() ? ' (Folieren)' : ''}`, body,
+    title: `Drucken: ${S.project.name}`, body,
+    onOpen: (bg, close) => {
+      // Eingabe in "Auswahl" wählt die Option auch aus (statt still "Alle" zu drucken)
+      const custom = $('#pr-custom', bg);
+      const pickCustom = () => { $('input[name=pr-pages][value=custom]', bg).checked = true; };
+      custom.addEventListener('focus', pickCustom);
+      custom.addEventListener('input', pickCustom);
+      // Drucker wechseln: Modus umstellen und den Dialog mit den Optionen des anderen Druckers neu öffnen
+      bg.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-setmode]');
+        if (!b || b.dataset.setmode === S.settings.mode) return;
+        const cur = { pages: $('input[name=pr-pages]:checked', bg).value, custom: custom.value, copies: $('#pr-copies', bg).value };
+        close(null);
+        await setMode(b.dataset.setmode);
+        openPrintDialog(cur);
+      });
+    },
     buttons: [
       { label: 'Abbrechen' },
-      { label: 'Nur PDF erzeugen', onClick: async (bg) => { const p = collect(bg); const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, p)); if (r) window.open(r.url, '_blank'); return !!r; } },
+      { label: 'Nur PDF erzeugen', onClick: async (bg) => { const p = collect(bg); if (!p) return false; const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, p)); if (r) window.open(r.url, '_blank'); return !!r; } },
       {
         label: '🖨 Drucken', cls: 'primary', onClick: async (bg) => {
           if (!ready) { toast('Drucker nicht bereit', 'bad'); return false; }
           const p = collect(bg);
+          if (!p) return false;
           if ($('#pr-remember', bg).checked) await api('POST', '/api/printer/options', { options: p.options, printer: curPrinter() });
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
@@ -1045,7 +1252,14 @@ async function openPrintDialog() {
   });
   function collect(bg) {
     let pages = $('input[name=pr-pages]:checked', bg).value;
-    if (pages === 'custom') pages = $('#pr-custom', bg).value;
+    if (pages === 'custom') {
+      pages = $('#pr-custom', bg).value.trim();
+      if (!/^\d*(-\d*)?(\s*,\s*\d*(-\d*)?)*$/.test(pages.replace(/\s+/g, '')) || !/\d/.test(pages)) {
+        toast('Bitte eine Seitenauswahl wie „1-3,5“ eingeben', 'bad');
+        $('#pr-custom', bg).focus();
+        return null;
+      }
+    }
     const options = {};
     $$('[data-opt]', bg).forEach((s) => { if (s.value) options[s.dataset.opt] = s.value; });
     const prof = $('#pr-profile', bg).value;
@@ -1067,8 +1281,8 @@ async function renderPrinter() {
   if (pr.attributes_error) alerts += `<div class="alert warn">${esc(pr.attributes_error)}</div>`;
   if (a && a.state_reasons.length) alerts += `<div class="alert warn">Drucker meldet: ${a.state_reasons.map(esc).join(', ')}${a.state_message ? ` – ${esc(a.state_message)}` : ''}</div>`;
   const stateTxt = { idle: 'Bereit', processing: 'Druckt', stopped: 'Gestoppt', unknown: 'Unbekannt' };
-  $('#printer-status').innerHTML = `<h2>Drucker: ${esc(pr.label)}${modeTag()}</h2>
-    <div class="hint">Welcher Drucker hier gezeigt wird, bestimmt der Druckmodus oben in der Navbar (Normal = Inkjet, Folieren = Laserdrucker).</div>${alerts}
+  $('#printer-status').innerHTML = `<div class="printer-head"><h2>Drucker: ${esc(pr.label)}</h2>${modeSwitchHTML()}</div>
+    <div class="hint">Normal druckt auf dem Inkjet, Folieren auf dem Laserdrucker – gilt überall (Druckdialog, Kalibrierung, Navbar).</div>${alerts}
     <div class="kv">
       <div>Modell</div><div>${esc(a ? a.make_and_model : '–')}</div>
       <div>Adresse</div><div><code>${esc(pr.uri || '–')}</code></div>
@@ -1083,7 +1297,7 @@ async function renderPrinter() {
       <button class="btn" data-action="printer-refresh">Aktualisieren</button>
       <button class="btn" data-action="printer-setup" ${pr.configured ? '' : 'disabled'}>Queue neu einrichten</button>
     </div>`;
-  const markers = a ? a.markers.filter((m) => m.type !== 'waste-ink' || true) : [];
+  const markers = a ? a.markers : [];
   $('#printer-ink').innerHTML = `<h2>${pr.kind === 'laser' ? 'Toner' : 'Tinte'}</h2>${markers.length ? markers.map((m) => {
     const lvl = m.level < 0 ? null : m.level;
     const col = (m.color || '#888').split('#').filter(Boolean)[0];
@@ -1091,13 +1305,18 @@ async function renderPrinter() {
   }).join('') : '<div class="muted">Keine Daten (Drucker nicht erreichbar?)</div>'}
     ${pr.kind === 'inkjet' ? '<div class="hint">Bei MegaTank-Druckern schätzt der Drucker den Füllstand – nachfüllen nach Sichtprüfung.</div>' : ''}`;
 
+  const MAIN_OPTS = ['MediaType', 'cupsPrintQuality', 'InputSlot', 'ColorModel'];
+  const mainOpts = pr.options.filter((o) => MAIN_OPTS.includes(o.key));
+  const moreOpts = pr.options.filter((o) => !MAIN_OPTS.includes(o.key));
+  const optHTML = (o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}"${o.key === 'ColorModel' && pr.monochrome ? ' disabled' : ''}>
+        ${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[o.key] === c.value || (!(o.key in pr.effective) && o.default === c.value) ? 'selected' : ''}>${esc(c.label)}${pr.recommended[o.key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
   if (!pr.options.length) {
     $('#printer-options').innerHTML = '<h2>Druckoptionen</h2><div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div>';
   } else {
     $('#printer-options').innerHTML = `<h2>Druckoptionen (Standard) – ${esc(pr.label)}</h2>
       ${pr.monochrome ? '<div class="alert info">Nur Schwarz/Graustufen – kein Farbtoner. (Ändern nur über <code>LASER_PRINT_COLOR=color</code> in der <code>.env</code>.)</div>' : ''}
-      <div class="form">${pr.options.map((o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}"${o.key === 'ColorModel' && pr.monochrome ? ' disabled' : ''}>
-        ${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[o.key] === c.value || (!(o.key in pr.effective) && o.default === c.value) ? 'selected' : ''}>${esc(c.label)}${pr.recommended[o.key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`).join('')}
+      <div class="form">${mainOpts.map(optHTML).join('')}
+        ${moreOpts.length ? `<details class="adv full"><summary>Alle Optionen (${moreOpts.length} weitere)</summary><div class="form">${moreOpts.map(optHTML).join('')}</div></details>` : ''}
         <div class="note">★ = automatisch empfohlen. ${pr.kind === 'inkjet' ? 'Papiertyp passend zu „Photo Paper Plus Glossy II“' : 'Papiertyp bleibt beim Druckerstandard'}, Qualität „Hoch“. Skalierung ist immer aus (1:1).</div>
         <label class="chk full"><input type="checkbox" id="use-calib" ${S.settings.print.use_calibration ? 'checked' : ''}> PDF-Downloads ebenfalls mit Kalibrierung erzeugen</label>
       </div>
@@ -1382,6 +1601,7 @@ async function calibAction(act) {
 // ------------------------------------------------------------------ Einstellungen
 function renderSettings() {
   $('#settings-layout').innerHTML = layoutFormHTML(S.settings.default_layout, 'sl');
+  syncLayoutForm($('#settings-layout'));
   const d = S.settings.upload_defaults;
   $('#settings-upload').innerHTML = `<div class="form">
     <label>Padding</label><select id="su-mode">${Object.entries(S.info.bleed_modes).map(([k, v]) => `<option value="${k}" ${k === d.bleed_mode ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
@@ -1389,7 +1609,7 @@ function renderSettings() {
     <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label>
     <label class="chk full"><input type="checkbox" id="su-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand automatisch schwärzen</label></div>`;
   renderSymbolSettings();
-  $('#settings-info').innerHTML = `<h2>System</h2><div class="kv">
+  $('#settings-info').innerHTML = `<div class="kv">
     <div>Version</div><div>${esc(S.info.version)}</div>
     ${Object.values(S.info.printers).map((pr) => `<div>${esc(pr.label)}</div><div><code>${esc(pr.uri || 'nicht gesetzt')}</code></div>`).join('')}
     <div>MPC-Bleed</div><div>0,12" (3,05 mm) je Seite – Vorlage 2,74" × 3,74"</div>
@@ -1438,6 +1658,9 @@ const curPrinter = () => (S.info && S.settings ? S.info.modes[S.settings.mode] :
 const isFoil = () => curPrinter() === 'laser';
 const printerLabel = () => (S.info && S.info.printers[curPrinter()] ? S.info.printers[curPrinter()].label : 'Drucker');
 const envVar = () => (isFoil() ? 'LASER_PRINTER_IP' : 'PRINTER_IP');
+// Umschalter Normal (Inkjet) / Folieren (Laser) für Reiter "Drucker" und Druckdialog
+const modeSwitchHTML = () => `<div class="seg seg-light" role="group" aria-label="Drucker">${Object.entries(S.info.modes).map(([m, pid]) => `
+  <button type="button" data-setmode="${m}" class="${m === S.settings.mode ? 'active' : ''}">${esc(S.info.mode_labels[m])} <small>${esc(S.info.printers[pid].label)}</small></button>`).join('')}</div>`;
 const modeTag = () => `<span class="mode-tag ${isFoil() ? 'foil' : ''}">${esc(S.info.mode_labels[S.settings.mode] || '')}</span>`;
 const spacingLabel = () => S.info.spacing_modes[S.settings.spacing] || S.settings.spacing;
 const gapText = (x, y) => (Math.abs(x - y) < 0.05 ? `${fmt(x)} mm` : `${fmt(x)} × ${fmt(y)} mm`);
@@ -1559,15 +1782,24 @@ const ACTIONS = {
   'add-page': () => mutate((pg) => { pg.push(Array(S.geo.slots.length).fill(null)); }),
   compact: () => mutate(() => { S.project.pages = fromFlat(flat().filter(Boolean)); }),
   'remove-empty-pages': () => mutate((pg) => { S.project.pages = pg.filter((p) => p.some(Boolean)); }),
-  'sort-name': () => mutate(() => {
-    const ids = flat().filter(Boolean);
-    ids.sort((a, b) => (S.cardMap[a]?.name || '').localeCompare(S.cardMap[b]?.name || '', 'de'));
-    S.project.pages = fromFlat(ids);
-  }),
+  'sort-name': async () => {
+    const n = flat().filter(Boolean).length;
+    if (!n) return toast('Keine Karten im Projekt');
+    if (!await confirmBox('Nach Name sortieren', `Alle ${n} Karten dieses Projekts alphabetisch sortieren? Lücken und leere Seiten werden dabei geschlossen. (Strg+Z macht es rückgängig)`, 'Sortieren')) return;
+    mutate(() => {
+      const ids = flat().filter(Boolean);
+      ids.sort((a, b) => (S.cardMap[a]?.name || '').localeCompare(S.cardMap[b]?.name || '', 'de', { numeric: true, sensitivity: 'base' }));
+      S.project.pages = fromFlat(ids);
+    });
+    toast('Nach Name sortiert', 'ok');
+  },
   'clear-all': async () => { if (await confirmBox('Alles leeren', 'Alle Slots dieses Projekts leeren? (Strg+Z macht es rückgängig)', 'Leeren', true)) mutate(() => { S.project.pages = []; }); },
   'import-mpcfill': openMpcImport,
   'layout-as-default': async () => {
-    S.settings = await guard(() => api('PATCH', '/api/settings', { default_layout: S.project.layout }), 'Als Standard gespeichert') || S.settings;
+    // Werte, die der Abstand-Modus (Navbar) setzt, gehören nicht ins Standard-Layout
+    const spacingKeys = new Set(Object.values(S.info.spacing_layouts).flatMap((o) => Object.keys(o)));
+    const layout = Object.fromEntries(Object.entries(S.project.layout).filter(([key]) => !spacingKeys.has(key)));
+    S.settings = await guard(() => api('PATCH', '/api/settings', { default_layout: layout }), 'Als Standard gespeichert') || S.settings;
   },
   'print-dialog': openPrintDialog,
   'pdf-preview': () => exportPdf(false),
@@ -1624,6 +1856,8 @@ function setupGlobalEvents() {
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) showView(b.dataset.view); });
   $('#pill-printer').onclick = () => showView('printer');
   $('#seg-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+  // Drucker-Umschalter im Reiter "Drucker" (im Druckdialog kümmert sich der Dialog selbst darum)
+  $('#view-printer').addEventListener('click', (e) => { const b = e.target.closest('[data-setmode]'); if (b) setMode(b.dataset.setmode); });
   $('#seg-spacing').addEventListener('click', (e) => { const b = e.target.closest('[data-spacing]'); if (b) setSpacing(b.dataset.spacing); });
   $('#pill-calib').onclick = () => showView('calibration');
   document.addEventListener('click', async (e) => {
@@ -1636,22 +1870,44 @@ function setupGlobalEvents() {
     if (c) { await guard(() => api('POST', `/api/printer/jobs/${c.dataset.cancel}/cancel`), 'Abgebrochen'); renderJobs(); }
   });
 
-  // Dateien von außen ins Fenster ziehen -> Upload-Dialog
+  // Dateien von außen ins Fenster ziehen -> Upload-Dialog / MPC-Import bzw. in den offenen Dialog.
+  // Das Overlay folgt dragover (feuert laufend, solange gezogen wird) statt einem
+  // dragenter/dragleave-Zähler, der bei Esc, Kind-Elementen oder Drop außerhalb hängen bleibt.
   const ov = $('#drop-overlay');
-  let depth = 0;
+  let ovTimer = null;
+  const hideOv = () => { clearTimeout(ovTimer); ov.classList.remove('show'); };
   const isFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-  window.addEventListener('dragenter', (e) => { if (isFiles(e) && !$('.modal-bg')) { depth++; ov.classList.add('show'); } });
-  window.addEventListener('dragleave', (e) => { if (isFiles(e)) { depth = Math.max(0, depth - 1); if (!depth) ov.classList.remove('show'); } });
-  window.addEventListener('dragover', (e) => { if (isFiles(e)) e.preventDefault(); });
-  window.addEventListener('drop', async (e) => {
+  const onDragOver = (e) => {
     if (!isFiles(e)) return;
     e.preventDefault();
-    depth = 0; ov.classList.remove('show');
-    if ($('.modal-bg')) return;
-    const files = await filesFromDrop(e.dataTransfer);
-    if (files.length) openUpload(files);
+    e.dataTransfer.dropEffect = 'copy';
+    if (!$('.modal-bg')) ov.classList.add('show');
+    clearTimeout(ovTimer);
+    ovTimer = setTimeout(hideOv, 600);
+  };
+  window.addEventListener('dragenter', onDragOver);
+  window.addEventListener('dragover', onDragOver);
+  window.addEventListener('dragleave', (e) => {
+    if (!isFiles(e) || e.relatedTarget) return;
+    clearTimeout(ovTimer);
+    ovTimer = setTimeout(hideOv, 80);  // Fenster verlassen (oder Elementwechsel: dragover stellt wieder her)
   });
-  window.addEventListener('beforeunload', () => { if (saveTimer) saveNow(); });
+  window.addEventListener('dragend', hideOv);
+  window.addEventListener('drop', async (e) => {
+    hideOv();
+    if (!isFiles(e)) return;
+    e.preventDefault();
+    const files = await filesFromDrop(e.dataTransfer);
+    handleDroppedFiles(files);
+  });
+  // Ungespeicherte Änderungen beim Schließen/Neuladen noch sicher absenden
+  window.addEventListener('pagehide', () => {
+    if (!saveTimer || !S.project) return;
+    clearTimeout(saveTimer); saveTimer = null;
+    fetch(`/api/projects/${S.project.id}`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: S.project.pages }) });
+  });
+  // Zustand der "Erweitert"-Bereiche merken (toggle steigt nicht auf -> capture)
+  document.addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.adv) lsSet(`layoutAdv-${d.dataset.adv}`, d.open ? '1' : '0'); }, true);
   setInterval(() => { if (S.view === 'printer') renderJobs(); else refreshPrinterPill(); }, 15000);
 }
 

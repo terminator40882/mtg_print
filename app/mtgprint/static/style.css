@@ -253,3 +253,38 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .sym-group { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
 .sym-scroll { max-height: 520px; margin-bottom: 10px; overflow-y: auto; padding-right: 4px; }
 .sym-opt .muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* --- nur relevante Einstellungen: Zeilen ein-/ausblenden, "Erweitert"-Bereiche --- */
+[hidden] { display: none !important; }
+.form .row { display: contents; }
+.form details.adv { grid-column: span 2; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+.form details.adv > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 2px 0; }
+.form details.adv[open] > summary { margin-bottom: 8px; }
+.form details.adv > .form { margin-bottom: 0; }
+details.fold > summary { cursor: pointer; list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { display: inline; margin: 0; }
+details.fold > summary::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--muted); }
+details.fold[open] > summary::before { content: "▾"; }
+details.fold[open] > summary { margin-bottom: 10px; }
+details.kbd-help > summary { cursor: pointer; font-weight: 600; }
+.radio-list label:not(:has(input:checked)) #up-mm { display: none; }
+
+/* --- Drucker-Umschalter (Reiter Drucker, Druckdialog) --- */
+.printer-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.printer-head h2 { margin: 0; }
+.seg.seg-light { background: #eef0f5; }
+.seg.seg-light button { color: #3c4356; }
+.seg.seg-light button:hover { color: var(--ink); background: #fff; }
+.seg.seg-light button.active { background: var(--accent); color: #fff; }
+.seg.seg-light button[data-setmode="foil"].active { background: var(--warn); color: #1d1d1d; }
+
+/* --- Strg+F: Suche in den Bögen --- */
+.sheet-find { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: #fffbea; border-bottom: 1px solid var(--line); }
+.sheet-find input { width: 280px; }
+.sheet-find #find-count { min-width: 80px; font-size: 12.5px; }
+.slot-hit.miss { background: rgba(255, 255, 255, .72); }
+.slot-hit.hit { outline: 3px solid #f5b400; outline-offset: -1px; z-index: 3; }
+.slot-hit.hit .lbl { opacity: 1; }
+.slot-hit.hit-cur { outline: 4px solid #e07b00; box-shadow: 0 0 0 4px rgba(245, 180, 0, .45); }
+.slot-hit.sel.hit { outline-color: var(--accent); }

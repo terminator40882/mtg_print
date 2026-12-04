@@ -64,3 +64,91 @@ def test_index_links_assets_with_content_hash():
         assert js and css
         a = c.get(js.group(1))
         assert a.status_code == 200 and a.headers["cache-control"] == "no-cache"
+
+
+def _png_meta(color=(10, 120, 30), text=None, w=822, h=1122):
+    from PIL import PngImagePlugin
+    buf = io.BytesIO()
+    info = PngImagePlugin.PngInfo()
+    if text:
+        info.add_text("Comment", text)
+    Image.new("RGB", (w, h), color).save(buf, "PNG", pnginfo=info)
+    return buf.getvalue()
+
+
+def test_pixel_identical_upload_is_stored_once():
+    """Gleiches Bild in anderer Datei (Metadaten, Name) wird nicht erneut gespeichert."""
+    a, b = _png_meta(text="eins"), _png_meta(text="zwei")
+    assert a != b
+    with TestClient(app) as c:
+        r = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+                   files=[("files", ("Sol Ring.png", a, "image/png")), ("files", ("Sol Ring (2).png", b, "image/png"))])
+        body = r.json()
+        assert len(body["added"]) == 1 and not body["errors"]
+        r = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+                   files=[("files", ("kopie.png", _png_meta(text="drei"), "image/png"))])
+        assert not r.json()["added"] and r.json()["existing"] == body["added"]
+        assert len(c.get("/api/cards").json()) == 1
+
+
+def test_existing_duplicates_are_merged_and_projects_rewritten():
+    from mtgprint import storage
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        ids = []
+        for i, txt in enumerate(("x", "y")):
+            r = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+                       files=[("files", (f"k{i}.png", _png_meta(color=(1, 2, 3 + i), text=txt), "image/png"))])
+            ids.append(r.json()["added"][0])
+        # Altbestand simulieren: zweite Karte hat dieselben Pixel wie die erste, ohne Pixel-Hash
+        cards = storage.get_cards()
+        (storage.config.CARDS_DIR / cards[ids[1]]["file"]).write_bytes(_png_meta(color=(1, 2, 3), text="z"))
+        for cid in ids:
+            cards[cid].pop("phash")
+        cards[ids[1]]["created"] = cards[ids[0]]["created"] + 1
+        storage.save_cards(cards)
+        c.put(f"/api/projects/{pid}", json={"pages": [[ids[1], ids[0], ids[1]]]})
+        listed = c.get("/api/cards").json()
+        assert [x["id"] for x in listed] == [ids[0]]
+        assert c.get(f"/api/projects/{pid}").json()["pages"][0][:3] == [ids[0]] * 3
+        assert c.post("/api/cards/dedupe").json()["merged"] == 0
+
+
+MPC_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<order><details><quantity>4</quantity><bracket>18</bracket><stock>(S30) Standard Smooth</stock><foil>false</foil></details>
+<fronts>
+ <card><id>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</id><slots>1,2</slots><name>Alpha.png</name><query>alpha</query></card>
+ <card><id>BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB</id><slots></slots><name>Beta.png</name><query>beta</query></card>
+ <card><id>CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC</id><slots>0</slots><name>Gamma.png</name><query>gamma</query></card>
+</fronts><cardback>ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ</cardback></order>"""
+
+
+def test_mpcfill_import_order_and_errors():
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        names = {"Alpha": (200, 0, 0), "Beta": (0, 200, 0), "Gamma": (0, 0, 200)}
+        files = [("files", (f"{n}.png", _png(color=col), "image/png")) for n, col in names.items()]
+        c.post("/api/cards/upload", data={"bleed_mode": "mpc"}, files=files)
+        by_name = {x["name"]: x["id"] for x in c.get("/api/cards").json()}
+        r = c.post(f"/api/projects/{pid}/import-mpcfill", files={"file": ("order.xml", MPC_XML, "text/xml")})
+        assert r.status_code == 200, r.text
+        assert r.json()["placed"] == 4 and not r.json()["missing"]
+        first = r.json()["project"]["pages"][0][:4]
+        assert first == [by_name["Gamma"], by_name["Alpha"], by_name["Alpha"], by_name["Beta"]]
+        r = c.post(f"/api/projects/{pid}/import-mpcfill", files={"file": ("x.xml", b"<order><broken>", "text/xml")})
+        assert r.status_code == 400 and "XML" in r.json()["detail"]
+
+
+def test_duplicate_file_name_kept_as_alias_for_mpc_import():
+    """Wird eine bitgleiche Kopie verworfen, findet der MPC-Import die Karte trotzdem über deren Namen."""
+    xml = (b"<order><fronts><card><id>QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ</id><slots>0</slots>"
+           b"<name>Sol Ring.png</name></card></fronts></order>")
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+               files=[("files", ("Ring Kopie.png", _png_meta(text="a"), "image/png"))])
+        r = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+                   files=[("files", ("Sol Ring.png", _png_meta(text="b"), "image/png"))])
+        assert not r.json()["added"]
+        r = c.post(f"/api/projects/{pid}/import-mpcfill", files={"file": ("o.xml", xml, "text/xml")})
+        assert r.json()["placed"] == 1 and not r.json()["missing"]

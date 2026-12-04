@@ -16,7 +16,12 @@ from .storage import clean_name
 
 
 def parse_order(xml_bytes: bytes) -> dict:
-    root = ET.fromstring(xml_bytes)
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as e:
+        raise ValueError(f"Keine gültige MPC-Fill-XML-Datei ({e})") from None
+    if root.find("fronts") is None:
+        raise ValueError("Keine MPC-Fill-Bestellung: Die XML enthält keinen Abschnitt <fronts>.")
 
     def cards(section: str) -> list[dict]:
         out = []
@@ -35,7 +40,10 @@ def parse_order(xml_bytes: bytes) -> dict:
         return out
 
     details = root.find("details")
-    quantity = int(details.findtext("quantity") or 0) if details is not None else 0
+    try:
+        quantity = int(details.findtext("quantity") or 0) if details is not None else 0
+    except ValueError:
+        quantity = 0
     return {
         "quantity": quantity,
         "fronts": cards("fronts"),
@@ -53,12 +61,13 @@ def match_cards(entries: list[dict], cards: dict) -> dict[str, str | None]:
     by_drive = {}
     by_name = {}
     for cid, c in cards.items():
-        orig = c.get("original_name", "")
         if c.get("drive_id"):
             by_drive[c["drive_id"]] = cid
-        for m in re.finditer(r"[A-Za-z0-9_\-]{20,}", orig):
-            by_drive.setdefault(m.group(0), cid)
-        by_name.setdefault(_norm(orig), cid)
+        # Dateiname + Namen bitgleicher Duplikate, die beim Hochladen zusammengeführt wurden
+        for orig in [c.get("original_name", ""), *c.get("aliases", [])]:
+            for m in re.finditer(r"[A-Za-z0-9_\-]{20,}", orig):
+                by_drive.setdefault(m.group(0), cid)
+            by_name.setdefault(_norm(orig), cid)
         by_name.setdefault(_norm(c.get("name", "")), cid)
     out = {}
     for e in entries:

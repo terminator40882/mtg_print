@@ -67,7 +67,8 @@ Papiertypen angezeigt.
 ## Navbar: Druckmodus und Abstand
 
 **Druckmodus – Normal / Folieren:** *Normal* druckt auf dem **Inkjet**, *Folieren* auf dem
-**Laserdrucker**. Der Modus bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
+**Laserdrucker**. Umschaltbar in der Navbar, oben im Reiter *Drucker* und direkt im Druckdialog
+(dort bleiben Seitenauswahl und Kopien beim Wechsel erhalten). Der Modus bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
 Kalibrierseite, Probeschnitt, Reiter *Drucker* (Status, Optionen, Aufträge, Diagnose) und
 Reiter *Kalibrierung*. Jeder Drucker hat **eigene Kalibrierprofile** und ein eigenes aktives
 Profil – den Laserdrucker also genauso kalibrieren wie den Inkjet (im Modus *Folieren*).
@@ -213,18 +214,36 @@ hinterlegt und werden in der Auflösung des Kartenbildes gerastert.
 
 **Deck drucken (MPC-Fill):** Bilder (Dateien, Ordner oder ZIP) einfach ins Browserfenster
 ziehen → „MPC-Fill“ gewählt lassen → „Direkt ins Projekt einfügen“ → **Drucken**.
-Optional die MPC-Fill-**XML** importieren (*Schnell-Aktionen*): Reihenfolge und Anzahl
-werden übernommen, Bilder werden über die Drive-ID im Dateinamen bzw. den Namen
-zugeordnet; fehlende Bilder können auf Wunsch direkt von Google Drive geladen werden.
+Die MPC-Fill-**XML** einfach mit ins Fenster ziehen (oder allein, bzw. *Schnell-Aktionen →
+MPC-Fill XML importieren*): Erst werden die Bilder hochgeladen, dann übernimmt der Import
+Reihenfolge und Anzahl aus der Bestellung. Bilder werden über die Drive-ID im Dateinamen bzw.
+den Namen zugeordnet; fehlende Bilder können auf Wunsch direkt von Google Drive geladen werden.
+Dateien, die weder Bild, ZIP noch XML sind, werden mit einem Hinweis übersprungen.
+
+**Jede Karte nur einmal:** Ein Bild, das schon in der Bibliothek liegt, wird nicht noch einmal
+gespeichert – auch wenn die Datei anders heißt oder andere Metadaten hat, solange die Pixel
+gleich sind (bitgleich). Der Upload meldet es als „bereits vorhanden“, der Dateiname der Kopie
+bleibt als Alias für den MPC-Fill-Import erhalten. Ältere Bibliotheken werden beim ersten Laden
+einmalig bereinigt: Duplikate werden zusammengeführt, Projekte zeigen danach auf die verbleibende Karte.
 
 **Layout anpassen:** Karten links anklicken setzt sie in den markierten Slot (die Markierung
 springt weiter → sehr schnelles Befüllen). Drag & Drop zwischen Slots tauscht, mit **Alt**
 wird kopiert, Slot auf die Kartenliste ziehen entfernt ihn. Seiten lassen sich verschieben,
-duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren*, *Seite füllen*,
-Undo/Redo (Strg+Z / Strg+Y), Tastatursteuerung (Pfeile, Entf, Strg+D, Strg+C/V).
+duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit Rückfrage),
+*Seite füllen*, Undo/Redo (Strg+Z / Strg+Y), Tastatursteuerung (Pfeile, Entf, Strg+D, Strg+C/V).
+
+**Karte in den Bögen finden (Strg+F):** Im Layout öffnet Strg+F eine Suchleiste über den Seiten.
+Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
+nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.
+
+**Nur relevante Einstellungen:** Selten gebrauchte Optionen (Kartengröße, Raster, Bleed, Versatz,
+Schnittmarken-Details, weitere Druckeroptionen …) liegen eingeklappt unter *Erweitert* bzw.
+*Weitere Optionen*; der Zustand wird gemerkt. Felder, die gerade nicht greifen, werden
+ausgeblendet (z.B. „Randlos“ nur bei 13×18, Marken-Details nur mit Schnittmarken).
 
 **Einzelne Karten nachdrucken:** Neues Projekt oder „Duplizieren“, nur die benötigten Slots
-belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` angeben.
+belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
+Option „Auswahl“ automatisch).
 
 **Layout-Optionen pro Projekt:** Kartengröße, Spalten/Zeilen, Abstand zwischen Karten
 (0 = 8 Schnitte; > 0 = Sicherheitsabstand mit Bleed gefüllt), Außen-Bleed, Raster-Versatz,

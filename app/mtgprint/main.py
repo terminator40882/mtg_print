@@ -136,12 +136,11 @@ def _symbol_key(symbol: dict | None) -> str:
 def _refresh_symbol_cards(symbol: dict | None) -> int:
     """Vorschaubilder aller Karten neu erzeugen (das Symbol sitzt auf jeder Karte mit freiem
     schwarzem Rand unten rechts). Gibt die Anzahl zurück."""
-    cards = storage.get_cards()
-    todo = list(cards.values())
+    todo = list(storage.get_cards().values())
     if todo:
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(lambda c: _refresh_card(c, symbol), todo))
-        storage.save_cards(cards)
+        _commit_cards(updated=todo)
     return len(todo)
 
 
@@ -238,7 +237,7 @@ def _refresh_card(card: dict, symbol=_CURRENT) -> dict:
     return card
 
 
-def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
+def _build_card(name: str, data: bytes, opts: dict, digest: str, phash: str | None = None) -> dict:
     ext = Path(name).suffix.lower()
     if ext == ".jpeg":
         ext = ".jpg"
@@ -257,6 +256,7 @@ def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
         "watermark": opts.get("watermark") or _upload_default("watermark", "auto"),
         "rotation": 90 if (opts["auto_rotate"] and w > h) else 0,
         "created": time.time(),
+        "phash": phash or imaging.pixel_hash(data),
     }
     m = re.search(r"([A-Za-z0-9_\-]{25,})", Path(name).stem)
     if m:
@@ -288,14 +288,104 @@ def _apply_upload_opts_locked(card: dict, opts: dict) -> bool:
     return changed
 
 
-def _ingest(name: str, data: bytes, opts: dict, cards: dict) -> tuple[dict, bool]:
+def _by_phash(cards: dict) -> dict[str, str]:
+    """Pixel-Hash -> Karten-ID (älteste Karte gewinnt)."""
+    out: dict[str, str] = {}
+    for cid, c in sorted(cards.items(), key=lambda kv: kv[1].get("created", 0)):
+        if c.get("phash"):
+            out.setdefault(c["phash"], cid)
+    return out
+
+
+def _find_existing(data: bytes, cards: dict, by_hash: dict) -> tuple[str, str | None, str | None]:
+    """(Byte-Digest, Pixel-Hash, ID einer vorhandenen gleichen Karte oder None)."""
     digest = hashlib.sha1(data).hexdigest()[:16]
     if digest in cards:
-        _apply_upload_opts(cards[digest], opts)
-        return cards[digest], False
-    card = _build_card(name, data, opts, digest)
-    cards[digest] = card
-    return card, True
+        return digest, cards[digest].get("phash"), digest
+    try:
+        ph = imaging.pixel_hash(data)
+    except Exception:  # kein lesbares Bild -> Fehler kommt beim Aufbereiten
+        return digest, None, None
+    return digest, ph, by_hash.get(ph)
+
+
+def _drop_card_files(card: dict) -> None:
+    for p in (config.CARDS_DIR / card["file"], config.THUMBS_DIR / f"{card['id']}.jpg"):
+        p.unlink(missing_ok=True)
+
+
+def _add_alias(card: dict, name: str | None) -> None:
+    """Dateinamen eines bitgleichen Duplikats merken – z.B. für die Zuordnung beim
+    MPC-Fill-Import (Name / Drive-ID im Dateinamen)."""
+    name = Path(name or "").name
+    if name and name != card.get("original_name") and name not in card.setdefault("aliases", []):
+        card["aliases"] = (card["aliases"] + [name])[-20:]
+
+
+def _commit_cards(new: list[dict] = (), updated: list[dict] = (),
+                  aliases: list[tuple[str, str]] = ()) -> dict[str, str]:
+    """Neue/geänderte Karten in cards.json übernehmen – unter Sperre auf dem aktuellen
+    Stand der Datei, damit parallele Uploads einander nichts überschreiben. Eine neue Karte,
+    deren Pixel schon als andere Karte vorhanden sind, wird verworfen (ihr Dateiname bleibt
+    als Alias erhalten). ``aliases``: (Karten-ID, Dateiname) weiterer gleicher Dateien.
+    Gibt {neue ID: endgültige ID} zurück."""
+    mapping: dict[str, str] = {}
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        for c in updated:
+            if c["id"] in cards:
+                cards[c["id"]] = c
+        by_hash = _by_phash(cards)
+        for c in new:
+            if c["id"] in cards:          # dieselbe Datei kam parallel schon an
+                mapping[c["id"]] = c["id"]
+                continue
+            dup = by_hash.get(c.get("phash")) if c.get("phash") else None
+            if dup:
+                mapping[c["id"]] = dup
+                _add_alias(cards[dup], c.get("original_name"))
+                _drop_card_files(c)
+                continue
+            cards[c["id"]] = c
+            if c.get("phash"):
+                by_hash[c["phash"]] = c["id"]
+            mapping[c["id"]] = c["id"]
+        for cid, name in aliases:
+            target = cards.get(mapping.get(cid, cid))
+            if target:
+                _add_alias(target, name)
+        storage.save_cards(cards)
+    return mapping
+
+
+def _dedupe_library() -> dict:
+    """Bitgleiche Bilder (gleiche Pixel) zu einer Karte zusammenführen: die älteste bleibt,
+    Projekte zeigen danach auf sie, die übrigen Dateien werden gelöscht."""
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        todo = [c for c in cards.values() if not c.get("phash")]
+        if todo:
+            def ph(c):
+                try:
+                    return imaging.pixel_hash(config.CARDS_DIR / c["file"])
+                except Exception:
+                    return None
+            with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
+                for c, h in zip(todo, ex.map(ph, todo)):
+                    # unlesbare Datei: eindeutiger Platzhalter, damit sie nicht bei jedem Laden erneut geprüft wird
+                    c["phash"] = h or f"unreadable-{c['id']}"
+        by_hash = _by_phash(cards)
+        mapping = {cid: by_hash[c["phash"]] for cid, c in cards.items()
+                   if c.get("phash") and by_hash[c["phash"]] != cid}
+        for old, keep in mapping.items():
+            gone = cards.pop(old)
+            for name in [gone.get("original_name"), *gone.get("aliases", [])]:
+                _add_alias(cards[keep], name)
+            _drop_card_files(gone)
+        if todo or mapping:
+            storage.save_cards(cards)
+    slots = storage.replace_cards_in_projects(mapping)
+    return {"merged": len(mapping), "slots": slots}
 
 
 def _place(project: dict, ids: list[str]) -> int:
@@ -312,15 +402,22 @@ def _place(project: dict, ids: list[str]) -> int:
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
+    if any(not c.get("phash") for c in cards.values()):
+        _dedupe_library()  # Karten älterer Versionen: Pixel-Hash nachrüsten, Duplikate zusammenführen
+        cards = storage.get_cards()
     sk = _symbol_key(_symbol())
     # neu analysieren: ältere Versionen und Vorschaubilder, deren Symbol nicht dem aktiven Profil entspricht
     missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))
-    if missing:
-        storage.save_cards(cards)
+        _commit_cards(updated=missing)
     return sorted((_card_public(c) for c in cards.values()), key=lambda c: c.get("created", 0))
+
+
+@app.post("/api/cards/dedupe")
+def dedupe_cards():
+    return _dedupe_library()
 
 
 @app.post("/api/cards/upload")
@@ -345,9 +442,16 @@ def upload_cards(
 
     pending: list[tuple[str, bytes]] = []
 
+    seen: set[str] = set()
+
     def handle(name: str, data: bytes):
-        if Path(name).suffix.lower() in config.IMAGE_EXTENSIONS:
-            pending.append((name, data))
+        if Path(name).suffix.lower() not in config.IMAGE_EXTENSIONS:
+            return
+        digest = hashlib.sha1(data).hexdigest()
+        if digest in seen:  # dieselbe Datei mehrfach im Upload (z.B. Ordner + ZIP)
+            return
+        seen.add(digest)
+        pending.append((name, data))
 
     for f in files:
         name = f.filename or "upload"
@@ -372,36 +476,44 @@ def upload_cards(
         else:
             handle(name, f.file.read())
     # Thumbnails & Analyse parallel auf allen Kernen
+    by_hash = _by_phash(cards)
+
     def work(item):
         name, data = item
-        digest = hashlib.sha1(data).hexdigest()[:16]
-        if digest in cards:
-            # vorhandenes Bild: neue Padding-Einstellungen übernehmen (statt still zu ignorieren)
-            try:
-                return name, digest, ("updated" if _apply_upload_opts(cards[digest], opts) else None), None
-            except Exception as e:
-                log.exception("Aktualisieren fehlgeschlagen: %s", name)
-                return name, digest, None, e
         try:
-            return name, digest, _build_card(name, data, opts, digest), None
+            digest, ph, same = _find_existing(data, cards, by_hash)
+            if same:
+                # vorhandenes (bitgleiches) Bild: neue Padding-Einstellungen übernehmen
+                return name, same, ("updated" if _apply_upload_opts(cards[same], opts) else None), None
+            return name, digest, _build_card(name, data, opts, digest, ph), None
         except Exception as e:
             log.exception("Upload fehlgeschlagen: %s", name)
-            return name, digest, None, e
+            return name, None, None, e
 
+    new_cards, touched = [], {}
+    results = []
     with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-        for name, digest, card, err in ex.map(work, pending):
+        for name, cid, card, err in ex.map(work, pending):
             if err:
                 errors.append(f"{Path(name).name}: {err}")
                 continue
-            if isinstance(card, dict) and digest not in cards:
-                cards[digest] = card
-                added.append(digest)
-            else:
-                existing.append(digest)
-                if card == "updated" and digest not in updated:
-                    updated.append(digest)
-            order.append(digest)
-    storage.save_cards(cards)
+            if isinstance(card, dict):
+                new_cards.append(card)
+            elif card == "updated":
+                touched[cid] = cards[cid]
+            results.append((cid, card, name))
+    mapping = _commit_cards(new=new_cards, updated=list(touched.values()),
+                            aliases=[(cid, name) for cid, card, name in results if not isinstance(card, dict)])
+    for cid, card, _name in results:
+        final = mapping.get(cid, cid)
+        if isinstance(card, dict) and final == cid and cid not in added:
+            added.append(cid)
+        elif not isinstance(card, dict) or final != cid:
+            if final not in existing and final not in added:
+                existing.append(final)
+            if card == "updated" and final not in updated:
+                updated.append(final)
+        order.append(final)
 
     placed = 0
     if project_id and quantity > 0 and order:
@@ -452,22 +564,22 @@ def _update_cards(ids: list[str], patch: dict) -> list[dict]:
         out.append(card)
     with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
         list(ex.map(_refresh_card, to_refresh))
-    storage.save_cards(cards)
+    _commit_cards(updated=out)
     return out
 
 
 @app.post("/api/cards/delete")
 def delete_cards(payload: dict = Body(...)):
-    cards = storage.get_cards()
-    removed_slots = 0
-    for cid in payload.get("ids", []):
-        card = cards.pop(cid, None)
-        if not card:
-            continue
-        for p in (config.CARDS_DIR / card["file"], config.THUMBS_DIR / f"{cid}.jpg"):
-            p.unlink(missing_ok=True)
-        removed_slots += storage.remove_card_from_projects(cid)
-    storage.save_cards(cards)
+    removed = []
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        for cid in payload.get("ids", []):
+            card = cards.pop(cid, None)
+            if card:
+                _drop_card_files(card)
+                removed.append(cid)
+        storage.save_cards(cards)
+    removed_slots = storage.replace_cards_in_projects({cid: None for cid in removed})
     return {"ok": True, "removed_slots": removed_slots}
 
 
@@ -478,8 +590,7 @@ def card_thumb(card_id: str):
         cards = storage.get_cards()
         if card_id not in cards:
             raise HTTPException(404)
-        _refresh_card(cards[card_id])
-        storage.save_cards(cards)
+        _commit_cards(updated=[_refresh_card(cards[card_id])])
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000"})
 
 
@@ -653,31 +764,53 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
     if download_missing:
         opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True,
                 "watermark": _upload_default("watermark", "auto")}
-        for e in entries:
-            if mapping.get(e["id"]):
-                continue
+        by_hash = _by_phash(cards)
+        todo = list({e["id"]: e for e in entries if e["id"] and not mapping.get(e["id"])}.values())
+
+        def fetch(e):
             try:
                 with tempfile.TemporaryDirectory() as td:
                     path = mpcfill.download_drive_image(e["id"], Path(td))
-                    name = f"{e['name'] or e['id']} ({e['id']}){path.suffix}"
-                    card, _ = _ingest(name, path.read_bytes(), opts, cards)
-                    card["drive_id"] = e["id"]
-                    mapping[e["id"]] = card["id"]
-                    downloaded.append(e["name"] or e["id"])
+                    data = path.read_bytes()
+                digest, ph, same = _find_existing(data, cards, by_hash)
+                if same:
+                    return e, same, None
+                name = f"{e['name'] or e['id']} ({e['id']}){path.suffix}"
+                card = _build_card(name, data, opts, digest, ph)
+                card["drive_id"] = e["id"]
+                return e, card["id"], card
             except Exception as ex:
                 log.warning("Download %s fehlgeschlagen: %s", e["id"], ex)
-        storage.save_cards(cards)
+                return e, None, None
+
+        new_cards = []
+        with ThreadPoolExecutor(max_workers=4) as ex:  # Google Drive mag keine Massenanfragen
+            for e, cid, card in ex.map(fetch, todo):
+                if not cid:
+                    continue
+                if card:
+                    new_cards.append(card)
+                mapping[e["id"]] = cid
+                downloaded.append(e["name"] or e["id"])
+        final = _commit_cards(new=new_cards)
+        mapping = {k: final.get(v, v) if v else v for k, v in mapping.items()}
     for e in entries:
         if not mapping.get(e["id"]):
             missing.append(e["name"] or e["id"])
 
-    # Reihenfolge nach MPC-Slots (Vorderseiten), danach die Rückseiten
+    # Reihenfolge nach MPC-Slots (Vorderseiten), danach die Rückseiten.
+    # Einträge ohne Slot-Angabe kommen hinter den höchsten belegten Slot.
     seq = []
     for section in (order["fronts"], [b for b in entries if b in order["backs"]]):
         slot_map = {}
         for e in section:
-            for s in e["slots"] or [len(slot_map)]:
-                slot_map[s] = mapping.get(e["id"])
+            for s in e["slots"]:
+                slot_map.setdefault(s, mapping.get(e["id"]))
+        nxt = max(slot_map, default=-1) + 1
+        for e in section:
+            if not e["slots"]:
+                slot_map[nxt] = mapping.get(e["id"])
+                nxt += 1
         seq.extend(slot_map[k] for k in sorted(slot_map))
     ids = [c for c in seq if c]
     if replace:
