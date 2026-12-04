@@ -161,6 +161,10 @@ stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; da
 **für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
 betroffenen Karten neu erzeugt.
 
+**Standard: klassischer Goblinkopf** (hinterlegt in `app/mtgprint/defaults.json`). Er ist ohne
+weiteres Zutun aktiv – auch für schon vorhandene Karten: Deren Vorschau wird beim nächsten Laden
+der Bibliothek einmalig mit Symbol neu erzeugt. Wer kein Symbol möchte, wählt „Kein Symbol“.
+
 **40 Profile:** 36 Goblinköpfe in 9 Stilen (Klassisch, Geometrisch, Niedlich, Krieger, Tribal,
 Linie, Pixel, Charaktere, Emblem) plus 4 weitere Motive. In der Auswahl sind sie nach Stil
 gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druckgröße bei 300 DPI.

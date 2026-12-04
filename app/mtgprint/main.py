@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import re
 import shutil
@@ -127,6 +128,11 @@ def _symbol(s: dict | None = None) -> dict | None:
     return symbols.get_profile((s or storage.get_settings()).get("symbol"))
 
 
+def _symbol_key(symbol: dict | None) -> str:
+    """Kennung des Symbols, mit dem eine Vorschau erzeugt wurde."""
+    return json.dumps(symbols.cache_key(symbol))
+
+
 def _refresh_symbol_cards(symbol: dict | None) -> int:
     """Vorschaubilder aller Karten mit geschwärztem Wasserzeichen neu erzeugen
     (nur dort sitzt ein Symbol). Gibt die Anzahl zurück."""
@@ -226,7 +232,8 @@ def _refresh_card(card: dict, symbol=_CURRENT) -> dict:
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
     thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
-                watermark_box=thumb["watermark_box"], symbol_box=thumb["symbol_box"])
+                watermark_box=thumb["watermark_box"], symbol_box=thumb["symbol_box"],
+                symbol_key=_symbol_key(symbol))
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
 
@@ -305,7 +312,10 @@ def _place(project: dict, ids: list[str]) -> int:
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
-    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V]
+    sk = _symbol_key(_symbol())
+    # neu analysieren: ältere Versionen; Vorschau mit Wasserzeichen, deren Symbol nicht dem aktiven Profil entspricht
+    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V
+               or ((c.get("watermark_box") or c.get("symbol_box")) and c.get("symbol_key") != sk)]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))

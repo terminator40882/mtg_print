@@ -134,19 +134,39 @@ def test_api_symbol_profile_applies_to_cards(tmp_path):
     with TestClient(app) as c:
         info = c.get("/api/info").json()
         assert "goblin" in info["symbol_profiles"] and info["symbol_profiles"]["goblin"]["has_shape"]
+        # Standard: klassischer Goblinkopf (defaults.json)
+        assert c.get("/api/settings").json()["symbol"]["profile"] == "goblin"
         cid = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
                      files=[("files", ("wm.png", buf.getvalue(), "image/png"))]).json()["added"][0]
         card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
-        assert card["watermark_box"] and not card["symbol_box"]
+        assert card["watermark_box"] and card["symbol_box"]
         assert c.put("/api/symbol", json={"profile": "drache"}).status_code == 400
         assert c.put("/api/symbol", json={"profile": "goblin", "height_mm": 10}).status_code == 400
-        r = c.put("/api/symbol", json={"profile": "goblin", "height_mm": 2.2}).json()
-        assert r["settings"]["symbol"] == {"profile": "goblin", "height_mm": 2.2} and r["refreshed"] == 1
+        r = c.put("/api/symbol", json={"profile": "none"}).json()
         card2 = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
-        assert card2["symbol_box"] and card2["thumb"] != card["thumb"]
+        assert r["refreshed"] == 1 and not card2["symbol_box"] and card2["thumb"] != card["thumb"]
+        r = c.put("/api/symbol", json={"profile": "g_war_3", "height_mm": 2.2}).json()
+        assert r["settings"]["symbol"] == {"profile": "g_war_3", "height_mm": 2.2} and r["refreshed"] == 1
+        assert next(x for x in c.get("/api/cards").json() if x["id"] == cid)["symbol_box"]
         assert c.get("/api/symbols/goblin/preview.png").headers["content-type"] == "image/png"
         assert c.get("/api/symbols/demo.png", params={"profile": "goblin"}).status_code == 200
         assert c.get("/api/symbols/drache/preview.png").status_code == 404
-        r = c.put("/api/symbol", json={"profile": "none"}).json()
-        card3 = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
-        assert r["refreshed"] == 1 and not card3["symbol_box"]
+
+
+def test_existing_cards_get_symbol_thumbnail_without_saving_settings(tmp_path):
+    """Karten aus der Zeit vor dem Symbol (oder mit anderem Profil) bekommen die Vorschau
+    automatisch neu, sobald die Kartenliste geladen wird."""
+    from mtgprint import storage
+    from mtgprint.main import app
+
+    buf = io.BytesIO()
+    _card().save(buf, "PNG")
+    with TestClient(app) as c:
+        cid = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+                     files=[("files", ("wm.png", buf.getvalue(), "image/png"))]).json()["added"][0]
+        cards = storage.get_cards()
+        cards[cid].pop("symbol_key")         # wie eine Karte aus einer älteren Version
+        cards[cid]["symbol_box"] = None
+        storage.save_cards(cards)
+        card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
+        assert card["symbol_box"] and card["symbol_key"]
