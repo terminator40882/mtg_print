@@ -38,15 +38,14 @@ def _sym(left):
 
 W, H = 200, 112
 
-# --- 1: durchgehende Kontur – runder Kopf + große Ohren als eine Umrisslinie -------------------
+# --- 1: Kontur – runder Kopf als Ring, große Ohren als eigene Umriss-Dreiecke -----------------
 T1 = 12
-_E1_OUT = [(2, 2), (92, 26), (80, 100)]                    # Ohr (Basis reicht in den Kopf hinein)
-_E1_IN = _inset(_E1_OUT, [T1, 0, T1])
+_E1_OUT = [(2, 2), (82, 24), (74, 92)]                    # Ohr; Basis liegt unter dem Kopfring
 _D1 = [
-    ("add", "ellipse", (62, 8, 138, 110)),
     ("add", "polygon", _E1_OUT),
+    ("cut", "polygon", _inset(_E1_OUT, [10, 6, 10])),
+    ("add", "ellipse", (62, 8, 138, 110)),
     ("cut", "ellipse", (62 + T1, 8 + T1, 138 - T1, 110 - T1)),
-    ("cut", "polygon", _E1_IN),
     ("add", "polygon", [(80, 48), (97, 57), (97, 67), (82, 61)]),     # schräge Augen (gefüllt)
     ("add", "polygon", [(84, 80), (100, 80), (100, 88), (90, 88)]),   # Mund-Strich
 ]
@@ -87,7 +86,7 @@ _D4 = [
 DESIGNS = {
     "g_line_1": {
         "name": "Konturkopf",
-        "description": "Runder Kopf und große Ohren als eine durchgehende, kräftige Umrisslinie.",
+        "description": "Runder Kopf als Ring, die großen spitzen Ohren als eigene Umriss-Dreiecke.",
         "view": (W, H), "height_mm": 2.4, "ops": mx(_D1, W),
     },
     "g_line_2": {
