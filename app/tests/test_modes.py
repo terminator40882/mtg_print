@@ -148,7 +148,9 @@ def test_config_export():
         c.post("/api/printer/options", json={"printer": "laser", "options": {"ColorModel": "Gray"}})
         e = c.get("/api/config/export").json()
         assert e["mode"] == "foil" and e["ui"] == {"zoom": 1.4}
-        assert e["print"]["options_by_printer"]["laser"] == {"ColorModel": "Gray"}
+        # Druckoptionen gehören zum aktiven Druckprofil (dessen Drucker jetzt der Laser ist)
+        act = next(p for p in e["print_profiles"] if p["id"] == e["active_print_profile"])
+        assert act["options"] == {"ColorModel": "Gray"}
         assert "spacing" in e and "profiles" in e and "default_layout" in e
         assert "last_project" not in e and "laser" in e["_meta"]["printers"]
         info = c.get("/api/info").json()

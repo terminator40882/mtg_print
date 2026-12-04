@@ -1109,11 +1109,6 @@ function openMpcImport(preFile = null, bleedMode = null) {
 // ------------------------------------------------------------------ PDF & Druck
 function paperKey(lay) { return lay.paper + (lay.borderless ? '-randlos' : ''); }
 
-function profileOptions(selected) {
-  const profs = S.calib ? S.calib.profiles : [];
-  return profs.map((p) => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-}
-
 async function exportPdf(download) {
   await flushSave();
   const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter() }));
@@ -1124,6 +1119,16 @@ async function exportPdf(download) {
     a.href = `${r.url}?download=1`; a.download = r.file; document.body.appendChild(a); a.click(); a.remove();
   } else window.open(r.url, '_blank');
   toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}`, 'ok');
+}
+
+// Wirksame Druckoptionen kurz, z.B. „Papiertyp Glossy · Qualität High“ (Labels wie vom Drucker gemeldet)
+function printOptionsSummary(pr) {
+  const label = (key, name) => {
+    const o = (pr.options || []).find((x) => x.key === key);
+    const c = o && o.choices.find((x) => x.value === pr.effective[key]);
+    return c ? `${name} ${c.label}` : '';
+  };
+  return [label('MediaType', 'Papiertyp'), label('cupsPrintQuality', 'Qualität'), pr.monochrome ? 'nur Schwarz' : ''].filter(Boolean).join(' · ');
 }
 
 async function openPrintDialog(keep = null) {
@@ -1139,18 +1144,11 @@ async function openPrintDialog(keep = null) {
   let warn = '';
   if (!pr.configured) warn = `<div class="alert bad">${esc(pr.label)} ist nicht konfiguriert. Trage <code>${envVar()}</code> in die <code>.env</code> ein und starte den Container neu. Du kannst das PDF trotzdem erzeugen.</div>`;
   else if (!pr.queue_ready) warn = `<div class="alert bad">Drucker-Queue nicht bereit: ${esc(pr.error || 'wird eingerichtet…')}</div>`;
-  const optSel = (key) => {
-    const o = pr.options.find((x) => x.key === key);
-    if (!o) return '';
-    const none = key === 'PageSize' && !pr.effective[key] ? '<option value="" selected>– bitte wählen –</option>' : '';
-    const lock = key === 'ColorModel' && pr.monochrome ? ' disabled title="Laserdrucker: nur Schwarz (kein Farbtoner)"' : '';
-    return `<label>${esc(o.label)}</label><select data-opt="${key}"${lock}>${none}${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[key] === c.value ? 'selected' : ''}>${esc(c.label)}${pr.recommended[key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
-  };
-  // Kalibrierung aus dem Druckprofil vorwählen (unter „Weitere Optionen“ änderbar)
+  // Kalibrierung und Druckoptionen kommen aus dem Druckprofil (Reiter Drucker)
   const pp = activePP();
   const profActive = (pp && pp.calibration) || (S.calib ? S.calib.active : 'default');
   const calProf = S.calib ? S.calib.profiles.find((p) => p.id === profActive) : null;
-  if (ready && !pr.effective.PageSize) warn += `<div class="alert bad">Der Drucker meldet keine Seitengröße für ${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ' randlos' : ''}. Bitte unten manuell wählen.</div>`;
+  if (ready && !pr.effective.PageSize) warn += `<div class="alert bad">Der Drucker meldet keine Seitengröße für ${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ' randlos' : ''}. Bitte im Reiter <a href="#" data-goto-printer>Drucker</a> unter „Druckoptionen“ eine Seitengröße wählen.</div>`;
   const pc = pr.paper_check;
   const paperName = esc(S.info.paper_labels[lay.paper] || lay.paper);
   if (pc && pc.known && !pc.match) {
@@ -1163,9 +1161,10 @@ async function openPrintDialog(keep = null) {
   else if (calProf && calProf.paper && calProf.paper !== pkey) warn += `<div class="alert warn">Das Kalibrierprofil „${esc(calProf.name)}“ wurde für „${esc(paperLabel(calProf.paper))}“ angelegt, gedruckt wird auf ${esc(paperLabel(pkey))}.</div>`;
   const k = keep || {};
   const pgSel = k.pages ?? '';
-  const moreOpen = ready && !pr.effective.PageSize;
+  const optTxt = printOptionsSummary(pr);
   const body = `<div class="form"><label>Druckprofil</label><div><select id="pr-pp">${ppOptions()}</select>
-      <div class="note">${esc(ppSummary(pp))} · ${esc(S.info.qualities[pp.quality] || pp.quality)} · Kalibrierung: ${esc(calProf ? calProf.name : '–')}</div></div></div>${warn}
+      <div class="note">${esc(ppSummary(pp))} · ${esc(S.info.qualities[pp.quality] || pp.quality)} · Kalibrierung: ${esc(calProf ? calProf.name : '–')}${optTxt ? ` · ${esc(optTxt)}` : ''}
+        · <a href="#" data-goto-printer title="Druckprofil und Druckoptionen im Reiter Drucker ändern">ändern</a></div></div></div>${warn}
     <div class="form">
       <label>Seiten</label>
       <div class="radio-list" style="margin:0">
@@ -1174,14 +1173,6 @@ async function openPrintDialog(keep = null) {
         <label><input type="radio" name="pr-pages" value="custom" ${pgSel === 'custom' ? 'checked' : ''}> Auswahl <input type="text" id="pr-custom" placeholder="z.B. 1-3,5" style="width:120px" value="${esc(k.custom || '')}"></label>
       </div>
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="${k.copies || 1}">
-      ${optSel('MediaType')}${optSel('cupsPrintQuality')}
-      ${pr.monochrome ? '<div class="note">Laserdrucker: nur Schwarz/Graustufen – kein Farbtoner.</div>' : ''}
-      <details class="adv full" ${moreOpen ? 'open' : ''}><summary>Weitere Optionen</summary><div class="form">
-        <label>Kalibrierung</label><select id="pr-profile">${profileOptions(profActive)}</select>
-        ${optSel('InputSlot')}${optSel('ColorModel')}${optSel('PageSize')}
-        <div class="note">★ = empfohlen: ${isFoil() ? 'Papiertyp wie am Drucker eingestellt' : 'Glossy II'}, hohe Qualität, Seitengröße passend zum Layout (${esc(S.info.paper_labels[lay.paper] || lay.paper)}${lay.borderless ? ', <b>randlos</b>' : ', mit Rand'}). Gedruckt wird immer 1:1 ohne Skalierung.</div>
-        <label class="chk full"><input type="checkbox" id="pr-remember"> Papier-/Qualitätsoptionen als Standard merken</label>
-      </div></details>
     </div>`;
   modal({
     title: `Drucken: ${S.project.name}`, body,
@@ -1207,7 +1198,6 @@ async function openPrintDialog(keep = null) {
           if (!ready) { toast('Drucker nicht bereit', 'bad'); return false; }
           const p = collect(bg);
           if (!p) return false;
-          if ($('#pr-remember', bg).checked) await api('POST', '/api/printer/options', { options: p.options, printer: curPrinter() });
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
           toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
@@ -1227,10 +1217,8 @@ async function openPrintDialog(keep = null) {
         return null;
       }
     }
-    const options = {};
-    $$('[data-opt]', bg).forEach((s) => { if (s.value) options[s.dataset.opt] = s.value; });
-    const prof = $('#pr-profile', bg).value;
-    return { pages, copies: Number($('#pr-copies', bg).value) || 1, profile_id: prof, calibrated: true, options, printer: curPrinter() };
+    // Kalibrierung und Druckoptionen legt das Druckprofil fest (Server)
+    return { pages, copies: Number($('#pr-copies', bg).value) || 1, calibrated: true, printer: curPrinter() };
   }
 }
 
@@ -1278,17 +1266,21 @@ async function renderPrinter() {
   const moreOpts = pr.options.filter((o) => !MAIN_OPTS.includes(o.key));
   const optHTML = (o) => `<label>${esc(o.label)}</label><select data-opt="${o.key}"${o.key === 'ColorModel' && pr.monochrome ? ' disabled' : ''}>
         ${o.choices.map((c) => `<option value="${esc(c.value)}" ${pr.effective[o.key] === c.value || (!(o.key in pr.effective) && o.default === c.value) ? 'selected' : ''}>${esc(c.label)}${pr.recommended[o.key] === c.value ? ' ★' : ''}</option>`).join('')}</select>`;
+  const pp = activePP();
+  const head = `<h2>Druckoptionen – ${esc(pp.name)}</h2>
+    <div class="hint">Gehören zum Druckprofil (${esc(pr.label)}) und gelten für alles, was damit gedruckt wird – Projekte, Kalibrierseite, Probeschnitt. Änderungen werden sofort gespeichert.</div>`;
+  const calibChk = `<label class="chk"><input type="checkbox" id="use-calib" ${S.settings.print.use_calibration ? 'checked' : ''}> PDF-Downloads ebenfalls mit Kalibrierung erzeugen</label>`;
   if (!pr.options.length) {
-    $('#printer-options').innerHTML = '<h2>Druckoptionen</h2><div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div>';
+    $('#printer-options').innerHTML = `${head}<div class="muted">Verfügbar, sobald die Queue eingerichtet ist.</div><div style="margin-top:10px">${calibChk}</div>`;
   } else {
-    $('#printer-options').innerHTML = `<h2>Druckoptionen (Standard) – ${esc(pr.label)}</h2>
+    $('#printer-options').innerHTML = `${head}
       ${pr.monochrome ? '<div class="alert info">Nur Schwarz/Graustufen – kein Farbtoner. (Ändern nur über <code>LASER_PRINT_COLOR=color</code> in der <code>.env</code>.)</div>' : ''}
       <div class="form">${mainOpts.map(optHTML).join('')}
         ${moreOpts.length ? `<details class="adv full"><summary>Alle Optionen (${moreOpts.length} weitere)</summary><div class="form">${moreOpts.map(optHTML).join('')}</div></details>` : ''}
-        <div class="note">★ = automatisch empfohlen. ${pr.kind === 'inkjet' ? 'Papiertyp passend zu „Photo Paper Plus Glossy II“' : 'Papiertyp bleibt beim Druckerstandard'}, Qualität „Hoch“. Skalierung ist immer aus (1:1).</div>
-        <label class="chk full"><input type="checkbox" id="use-calib" ${S.settings.print.use_calibration ? 'checked' : ''}> PDF-Downloads ebenfalls mit Kalibrierung erzeugen</label>
+        <div class="note">★ = automatisch empfohlen. ${pr.kind === 'inkjet' ? 'Papiertyp passend zu „Photo Paper Plus Glossy II“' : 'Papiertyp bleibt beim Druckerstandard'}, Qualität „Hoch“. Die Seitengröße folgt dem Papier des Druckprofils (hier nur nötig, wenn der Drucker keine passende meldet). Skalierung ist immer aus (1:1).</div>
       </div>
-      <div class="btn-row"><button class="btn" data-action="printer-options-reset">Auf Empfehlung zurücksetzen</button><button class="btn primary" data-action="printer-options-save">Speichern</button></div>
+      <div class="btn-row"><button class="btn" data-action="printer-options-reset">Auf Empfehlung zurücksetzen</button></div>
+      <div style="margin-top:10px">${calibChk}</div>
       <div class="hint" style="margin-top:10px">Vom Drucker gemeldete Papiertypen (IPP): ${a ? esc(a.media_types.join(', ')) : '–'}</div>`;
   }
   renderJobs();
@@ -1860,15 +1852,7 @@ const ACTIONS = {
   },
   'printer-refresh': renderPrinter,
   'printer-setup': async () => { toast(`Queue für ${printerLabel()} wird eingerichtet…`); await guard(() => api('POST', `/api/printer/setup?printer=${curPrinter()}`)); renderPrinter(); },
-  'printer-options-save': async () => {
-    const options = {};
-    $$('#printer-options [data-opt]').forEach((s) => { options[s.dataset.opt] = s.value; });
-    await guard(() => api('POST', '/api/printer/options', { options, printer: curPrinter() }));
-    S.settings = await api('PATCH', '/api/settings', { print: { use_calibration: $('#use-calib').checked } });
-    toast('Druckoptionen gespeichert', 'ok');
-    renderPrinter();
-  },
-  'printer-options-reset': async () => { await guard(() => api('POST', '/api/printer/options', { options: {}, printer: curPrinter() }), 'Zurückgesetzt'); renderPrinter(); },
+  'printer-options-reset': async () => { await updatePP({ options: {} }); toast('Druckoptionen auf Empfehlung zurückgesetzt', 'ok'); },
   'printer-diagnostics': showDiagnostics,
   'cancel-all': async () => { await guard(() => api('POST', `/api/printer/jobs/cancel-all?printer=${curPrinter()}`), 'Abgebrochen'); renderJobs(); },
   'config-export': showConfigExport,
@@ -1881,8 +1865,28 @@ const ACTIONS = {
 function setupGlobalEvents() {
   $('.tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) showView(b.dataset.view); });
   setupPPEvents();
+  // Druckoptionen gehören zum Druckprofil: Änderung sofort speichern
+  $('#printer-options').addEventListener('change', async (e) => {
+    if (e.target.id === 'use-calib') {
+      const r = await guard(() => api('PATCH', '/api/settings', { print: { use_calibration: e.target.checked } }), 'Gespeichert');
+      if (r) S.settings = r;
+      return;
+    }
+    if (!e.target.dataset.opt) return;
+    const options = { ...(activePP().options || {}) };
+    $$('#printer-options [data-opt]').forEach((sel) => { if (!sel.disabled) options[sel.dataset.opt] = sel.value; });
+    await updatePP({ options });
+    toast('Druckoption gespeichert', 'ok');
+  });
   document.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-goto-printer]')) { e.preventDefault(); showView('printer'); return; }
+    const goto = e.target.closest('[data-goto-printer]');
+    if (goto) {
+      e.preventDefault();
+      const bg = goto.closest('.modal-bg');
+      if (bg) $('[data-x]', bg).click();  // z.B. aus dem Druckdialog
+      showView('printer');
+      return;
+    }
     const a = e.target.closest('[data-action]');
     if (a && ACTIONS[a.dataset.action]) { e.preventDefault(); await ACTIONS[a.dataset.action](); return; }
     if (a && a.dataset.action && (a.dataset.action.startsWith('cal-') || a.dataset.action.startsWith('cut-'))) { e.preventDefault(); await calibAction(a.dataset.action); return; }

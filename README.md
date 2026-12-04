@@ -55,7 +55,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `LASER_PRINTER_URI` | – | optional komplette URI, überschreibt `LASER_PRINTER_IP` |
 | `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
 | `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
-| `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, im Druckdialog gesperrt); `color` = Farbe erlauben |
+| `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, in den Druckoptionen gesperrt); `color` = Farbe erlauben |
 | `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
@@ -63,7 +63,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `PRINTER_QUEUE` | `Canon_G650` | Name der CUPS-Queue des Inkjet |
 
 Alle Druckoptionen lassen sich zusätzlich in der Oberfläche unter **Drucker** überschreiben
-(je Drucker getrennt gespeichert); dort werden auch die tatsächlich vom Drucker gemeldeten
+(je **Druckprofil** gespeichert); dort werden auch die tatsächlich vom Drucker gemeldeten
 Papiertypen angezeigt.
 
 ## Druckprofile (Navbar und Reiter „Drucker“)
@@ -77,13 +77,16 @@ Ein **Druckprofil** bündelt alles, was festlegt, *wie* gedruckt wird:
 | **Papier** | A4 · 9 Karten / 13×18 randlos · 4 Karten / 13×18 mit Rand · 2 Karten quer |
 | **Kalibrierung** | ein Kalibrierprofil des gewählten Druckers (oder unkalibriert) |
 | **Bildqualität** | **1200 DPI (Standard)** / Original (verlustfrei, große PDFs) / 600 DPI (kleinere PDFs) |
+| **Druckoptionen** | CUPS-Optionen des Druckers: Papiertyp, Druckqualität, Papierzufuhr, Farbmodus und alle weiteren (★ = Empfehlung); Seitengröße nur als Rückfall, wenn der Drucker keine zum Papier passende meldet |
 | **Schnitt & Ausgabe** | Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für Schneidemaschinen), Seitenbeschriftung; unter *Erweitert*: Kartengröße, Außen-Bleed, künstlicher Bleed, Raster-Versatz |
 
 Angelegt, umbenannt, gelöscht und bearbeitet werden Druckprofile oben im Reiter *Drucker*
 („Neu“ kopiert das aktuelle Profil, jede Änderung wird sofort gespeichert). In der **Navbar**
 steht nur das aktive Druckprofil als Dropdown – ein Wechsel gilt sofort für alle Projekte
 (Vorschau, PDF, Druck, Probeschnitt); die Seiten werden bei geändertem Raster neu umgebrochen.
-Auch im Druckdialog lässt sich das Profil wechseln (Seitenauswahl und Kopien bleiben erhalten).
+Der **Druckdialog** fragt nur noch Druckprofil, Seiten und Kopien ab; das Profil lässt sich dort
+wechseln (Seitenauswahl und Kopien bleiben erhalten). Papiertyp, Qualität, Zufuhr, Farbmodus und
+Kalibrierung kommen aus dem Druckprofil und werden dort nur zusammengefasst angezeigt.
 Ist ein Folieren-Profil aktiv, ist die Navbar gelb unterstrichen. Stimmt mit dem Drucker etwas
 nicht (offline, Queue nicht bereit, Tinte/Toner niedrig), zeigt der Reiter *Drucker* einen Punkt.
 
@@ -236,7 +239,7 @@ Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter spring
 nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.
 
 **Nur relevante Einstellungen:** Alles, was festlegt, wie gedruckt wird (Papier, Raster, Abstand,
-Bildqualität, Schnittmarken, Kartengröße, Bleed, Versatz), steht im Druckprofil; pro Projekt wird
+Bildqualität, Druckoptionen, Schnittmarken, Kartengröße, Bleed, Versatz), steht im Druckprofil; pro Projekt wird
 nur noch das Symbol unten rechts gewählt. Selten gebrauchte Optionen liegen eingeklappt unter
 *Erweitert* bzw. *Weitere Optionen*; der Zustand wird gemerkt. Marken-Details erscheinen nur,
 wenn Schnittmarken gedruckt werden.

@@ -198,12 +198,22 @@ def _sync_print_profiles(s: dict) -> None:
         p["name"] = str(p.get("name") or "").strip()[:80] or print_profile_name(p)
         own = p.get("layout") if isinstance(p.get("layout"), dict) else {}
         p["layout"] = profile_layout_values({**(base_layout or {}), **own})
+        if not isinstance(p.get("options"), dict):  # ältere Profile: Druckoptionen des Druckers übernehmen
+            p["options"] = s["print"]["options_by_printer"].get(config.MODES[p["mode"]], {})
+        p["options"] = clean_print_options(p["options"])
     s["print_profiles"] = profiles
     if s.get("active_print_profile") not in {p["id"] for p in profiles}:
         s["active_print_profile"] = profiles[0]["id"]
     act = active_print_profile(s)
     s["mode"], s["spacing"] = act["mode"], act["spacing"]
     s["active_profile"][config.MODES[act["mode"]]] = act["calibration"]
+
+
+def clean_print_options(opts) -> dict:
+    """CUPS-Optionen eines Druckprofils: nur Text-Schlüssel/-Werte (gültige Werte prüft printer.effective_options)."""
+    if not isinstance(opts, dict):
+        return {}
+    return {str(k)[:64]: str(v)[:128] for k, v in list(opts.items())[:40] if isinstance(k, str) and v is not None}
 
 
 def active_print_profile(s: dict | None = None) -> dict:
@@ -290,6 +300,7 @@ def update_settings(patch: dict) -> dict:
                 if v in config.MODES and v != act["mode"]:
                     act["mode"] = v
                     act["calibration"] = s["active_profile"].get(config.MODES[v], "default")
+                    act["options"] = {}  # Druckoptionen gehören zum anderen Drucker
             elif k == "spacing":
                 if v in SPACING_MODES:
                     active_print_profile(s)["spacing"] = v

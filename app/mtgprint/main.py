@@ -77,6 +77,10 @@ def _geometry(layout: dict, s: dict | None = None) -> dict:
 
 
 def _print_opts(s: dict, pid: str) -> dict:
+    """Gespeicherte Druckoptionen: die des aktiven Druckprofils, wenn es diesen Drucker nutzt."""
+    act = storage.active_print_profile(s)
+    if config.MODES[act["mode"]] == pid:
+        return act["options"]
     return s["print"]["options_by_printer"].get(pid, {})
 
 
@@ -702,7 +706,7 @@ def project_print(pid: str, payload: dict = Body(default={})):
     opts = printer.apply_overrides(opts, payload.get("options"), pid=printer_id)
     if "PageSize" not in opts:
         raise RuntimeError(f"Der Drucker meldet keine passende Seitengröße für {config.PAPER_LABELS.get(lay['paper'], lay['paper'])}"
-                           f"{' (randlos)' if lay['borderless'] else ''}. Bitte im Druckdialog eine Seitengröße wählen.")
+                           f"{' (randlos)' if lay['borderless'] else ''}. Bitte im Reiter „Drucker“ unter Druckoptionen eine Seitengröße wählen.")
     # Bilder direkt auf die Rasterauflösung des Druckers bringen (hochwertiges Lanczos
     # statt Ghostscript-Abtastung, deutlich kleinere Druckdaten)
     dpi = printer.raster_dpi(opts.get("cupsPrintQuality"), pid=printer_id)
@@ -837,11 +841,17 @@ def printer_setup(printer_id: str = Query("", alias="printer")):
 
 @app.post("/api/printer/options")
 def printer_options(payload: dict = Body(...)):
+    """Druckoptionen speichern: im aktiven Druckprofil, wenn es diesen Drucker nutzt."""
     s = storage.get_settings()
     pid = _pid(payload.get("printer"), s)
-    s["print"]["options_by_printer"][pid] = {k: str(v) for k, v in (payload.get("options") or {}).items()}
-    storage.save_settings(s)
-    return {"printer": pid, "effective": printer.effective_options(s["print"]["options_by_printer"][pid], pid=pid)}
+    opts = storage.clean_print_options(payload.get("options") or {})
+    act = storage.active_print_profile(s)
+    if config.MODES[act["mode"]] == pid:
+        act["options"] = opts
+    else:
+        s["print"]["options_by_printer"][pid] = opts
+    s = storage.save_settings(storage.sanitize(s))
+    return {"printer": pid, "effective": printer.effective_options(_print_opts(s, pid), pid=pid)}
 
 
 @app.get("/api/printer/jobs")
@@ -934,6 +944,10 @@ def print_profile_update(pp_id: str, payload: dict = Body(...)):
         if not isinstance(lay, dict) or set(lay) - set(storage.PROFILE_LAYOUT_KEYS):
             raise ValueError("Unbekannte Layout-Einstellung im Druckprofil")
         p["layout"] = storage.profile_layout_values({**p["layout"], **lay})
+    if "options" in payload:
+        if not isinstance(payload["options"], dict):
+            raise ValueError("Druckoptionen müssen ein Objekt sein")
+        p["options"] = storage.clean_print_options(payload["options"])
     if "quality" in payload:
         if payload["quality"] not in storage.QUALITIES:
             raise ValueError("Unbekannte Bildqualität")
@@ -943,6 +957,8 @@ def print_profile_update(pp_id: str, payload: dict = Body(...)):
             raise ValueError("Unbekannter Drucker")
         if payload["mode"] != p["mode"]:
             p["mode"] = payload["mode"]
+            if "options" not in payload:
+                p["options"] = {}  # Druckoptionen gehören zum anderen Drucker
             if "calibration" not in payload:
                 p["calibration"] = _calib_for(s, config.MODES[p["mode"]], p["paper"])
     if "calibration" in payload:

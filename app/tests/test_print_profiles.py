@@ -101,3 +101,31 @@ def test_profile_layout_values_migrate_and_apply():
         s = c.get("/api/settings").json()
         assert [p["layout"]["cut_marks"] for p in s["print_profiles"]] == [True, False]
         assert c.get(f"/api/projects/{other['id']}").json()["layout"]["cut_marks"] is False
+
+
+def test_print_options_belong_to_profile():
+    config.SETTINGS_FILE.write_text(json.dumps({
+        "mode": "normal", "print": {"options_by_printer": {"inkjet": {"MediaType": "PhotographicGlossy"}, "laser": {}}},
+    }))
+    s = storage.get_settings()
+    assert s["print_profiles"][0]["options"] == {"MediaType": "PhotographicGlossy"}   # Migration
+    with TestClient(app) as c:
+        pp = s["active_print_profile"]
+        assert c.get("/api/printer").json()["saved"] == {"MediaType": "PhotographicGlossy"}
+        s = c.put(f"/api/print-profiles/{pp}", json={"options": {"cupsPrintQuality": "High", "InputSlot": 3}}).json()
+        assert s["print_profiles"][0]["options"] == {"cupsPrintQuality": "High", "InputSlot": "3"}
+        assert c.put(f"/api/print-profiles/{pp}", json={"options": "x"}).status_code == 400
+        # zweites Profil hat eigene Optionen (Kopie), unabhängig änderbar
+        new = c.post("/api/print-profiles", json={"name": "B"}).json()["active_print_profile"]
+        c.post("/api/printer/options", json={"printer": "inkjet", "options": {"MediaType": "Stationery"}})
+        s = c.get("/api/settings").json()
+        assert {p["id"]: p["options"] for p in s["print_profiles"]} == {
+            pp: {"cupsPrintQuality": "High", "InputSlot": "3"}, new: {"MediaType": "Stationery"}}
+        assert c.get("/api/printer?printer=inkjet").json()["saved"] == {"MediaType": "Stationery"}
+        # Druckerwechsel leert die Optionen; Optionen eines fremden Druckers -> Rückfall je Drucker
+        s = c.put(f"/api/print-profiles/{new}", json={"mode": "foil"}).json()
+        assert next(p for p in s["print_profiles"] if p["id"] == new)["options"] == {}
+        c.post("/api/printer/options", json={"printer": "inkjet", "options": {"MediaType": "X"}})
+        s = c.get("/api/settings").json()
+        assert s["print"]["options_by_printer"]["inkjet"] == {"MediaType": "X"}
+        assert next(p for p in s["print_profiles"] if p["id"] == pp)["options"]["cupsPrintQuality"] == "High"
