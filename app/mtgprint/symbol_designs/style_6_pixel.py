@@ -51,14 +51,15 @@ _P1 = [
     "......####......",
 ]
 
-# 2) Minimal, 12×8: grobe Pixel, wenige Details – maximal lesbar.
+# 2) Profil, 14×9: Goblin von der Seite – lange Spitznase nach links, großes Ohr nach hinten oben.
 _P2 = [
-    "....######....",
-    "...########...",
-    "##############",
-    "####..##..####",
-    "##.########.##",
-    "#..##....##..#",
+    ".....####....#",
+    "....######..##",
+    "...##.#######.",
+    "############..",
+    ".##########...",
+    "...#..#####...",
+    "....#######...",
     "....######....",
     ".....####.....",
 ]
@@ -96,8 +97,8 @@ DESIGNS = {
         _P1,
     ),
     "g_pixel_2": _design(
-        "Grobpixel",
-        "Sehr grober 12×8-Pixelkopf mit wenigen, großen Pixeln für beste Lesbarkeit.",
+        "Pixel-Profil",
+        "Goblinkopf im Profil mit langer Spitznase, schmalem Grinsen und großem, nach hinten ragendem Spitzohr.",
         _P2,
     ),
     "g_pixel_3": _design(

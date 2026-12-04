@@ -46,10 +46,11 @@ _SHIELD_I = [(75, 12), (38, 12), (38, 70), (48, 94), (75, 114)]
 _D2 = mx([("add", "polygon", _SHIELD_O), ("cut", "polygon", _SHIELD_I)], _W2) \
     + _goblin(_W2, 75, 60, 50, "add", "cut", ear_x=1.3)
 
-# 3 – Raute: weiße Raute mit geschlossenem Rand, schwarzer Goblin, Ohren zeigen in die Seitenecken
-_W3, _H3 = 150, 120
-_D3 = mx([("add", "polygon", [(75, 0), (0, 60), (75, 120)])], _W3) \
-    + _goblin(_W3, 75, 68, 40, "cut", "add", ear_x=1.15)
+# 3 – Raute: Rauten-Umriss, weißer Goblin, Ohren stoßen schräg nach oben durch den Rahmen
+_W3, _H3 = 130, 130
+_D3 = mx([("add", "polygon", [(65, 0), (0, 65), (65, 130)]),
+          ("cut", "polygon", [(65, 16), (16, 65), (65, 114)])], _W3) \
+    + _goblin(_W3, 65, 70, 44, "add", "cut", ear_x=1.3)
 
 # 4 – Siegel: Zackenrand, schwarzes Innenfeld, weißer Goblin, Ohren stoßen in den Rand
 _W4, _H4 = 120, 120
@@ -71,7 +72,7 @@ DESIGNS = {
     },
     "g_emblem_3": {
         "name": "Goblin-Raute",
-        "description": "Weiße Raute mit schwarzem Goblin-Scherenschnitt, dessen Ohren die Seitenecken abschneiden.",
+        "description": "Weißer Goblinkopf in einem Rauten-Umriss, die spitzen Ohren stoßen schräg nach oben durch den Rahmen.",
         "view": (_W3, _H3), "height_mm": 2.3, "ops": _D3,
     },
     "g_emblem_4": {
