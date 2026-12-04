@@ -1401,10 +1401,19 @@ function renderSettings() {
 function renderSymbolSettings() {
   const cur = S.settings.symbol || { profile: 'none', height_mm: null };
   const [lo, hi] = S.info.symbol_size_range;
-  $('#settings-symbol').innerHTML = `<div class="sym-list">${Object.entries(S.info.symbol_profiles).map(([k, v]) => `
-      <label class="sym-opt"><input type="radio" name="sym-prof" value="${k}" ${k === cur.profile ? 'checked' : ''}>
-        <span class="sym-thumb">${v.has_shape ? `<img src="/api/symbols/${k}/preview.png?height=64" alt="">` : '–'}</span>
-        <span><b>${esc(v.name)}</b>${v.description ? `<br><span class="muted">${esc(v.description)}</span>` : ''}</span></label>`).join('')}</div>
+  // nach Stil gruppiert (Reihenfolge wie vom Server geliefert)
+  const groups = new Map();
+  Object.entries(S.info.symbol_profiles).forEach(([k, v]) => {
+    const g = v.style || '';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push([k, v]);
+  });
+  const opt = ([k, v]) => `
+      <label class="sym-opt" title="${esc(v.description || '')}"><input type="radio" name="sym-prof" value="${k}" ${k === cur.profile ? 'checked' : ''}>
+        <span class="sym-thumb">${v.has_shape ? `<img src="/api/symbols/${k}/preview.png?height=64" alt="" loading="lazy">` : '–'}</span>
+        <span><b>${esc(v.name)}</b>${v.description ? `<br><span class="muted">${esc(v.description)}</span>` : ''}</span></label>`;
+  $('#settings-symbol').innerHTML = `<div class="sym-scroll">${[...groups].map(([g, items]) => `
+      ${g ? `<h4 class="sym-group">${esc(g)}</h4>` : ''}<div class="sym-list">${items.map(opt).join('')}</div>`).join('')}</div>
     <div class="form">
       <label>Höhe</label><div class="unit"><input type="number" id="sym-h" step="0.1" min="${lo}" max="${hi}" value="${cur.height_mm ?? ''}"> mm
         <span class="muted">leer = Profil-Standard; ist der Rand zu schmal, wird es automatisch kleiner</span></div>

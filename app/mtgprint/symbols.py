@@ -180,6 +180,23 @@ PROFILES: dict[str, dict] = {
     "flame": _p("Flamme", "Flamme mit ausgesparter Innenflamme.", "flame", 2.6),
     "crown": _p("Krone", "Drei Zacken mit Kugeln.", "crown", 2.2),
 }
+for _k, _v in PROFILES.items():  # Gruppierung in der Auswahl
+    _v.setdefault("style", "Klassisch" if _k.startswith("goblin") else ("" if _k == "none" else "Weitere Motive"))
+
+
+def _register_designs() -> None:
+    """Goblin-Designs aus symbol_designs/ als Formen und Profile übernehmen."""
+    from . import symbol_designs
+    for style, designs in symbol_designs.load():
+        for did, d in designs.items():
+            if did in SHAPES or did in PROFILES:
+                continue
+            SHAPES[did] = {"view": tuple(d["view"]), "ops": d["ops"]}
+            PROFILES[did] = {**_p(d["name"], d.get("description", ""), did, float(d.get("height_mm", 2.4))),
+                             "style": style}
+
+
+_register_designs()
 DEFAULT_PROFILE = "none"
 SHAPE_VERSION = 1           # erhöhen, wenn sich eine Form ändert (PDF-Cache)
 MIN_HEIGHT_MM = 1.4          # kleiner wird nichts gedruckt (nicht mehr erkennbar)
@@ -222,6 +239,9 @@ def render_mask(shape: str, height_px: int, supersample: int = 4) -> Image.Image
         elif kind == "ellipse":
             x0, y0, x1, y1 = geo
             d.ellipse((x0 * k, y0 * k, x1 * k, y1 * k), fill=fill)
+        elif kind == "rect":
+            x0, y0, x1, y1 = geo
+            d.rectangle((x0 * k, y0 * k, x1 * k - 1, y1 * k - 1), fill=fill)
     return big.resize((width_px, height_px), Image.Resampling.LANCZOS)
 
 
@@ -230,10 +250,13 @@ def preview_png(profile_id: str, height_px: int = 120, pad: int = 16) -> bytes:
     prof = PROFILES.get(profile_id)
     if not prof or not prof.get("shape"):
         raise KeyError(profile_id)
-    m = render_mask(prof["shape"], height_px)
+    return preview_png_shape(prof["shape"], height_px, prof.get("gray", 255), pad)
+
+
+def preview_png_shape(shape: str, height_px: int, gray: int = 235, pad: int = 16) -> bytes:
+    m = render_mask(shape, height_px)
     im = Image.new("RGB", (m.width + 2 * pad, m.height + 2 * pad), (0, 0, 0))
-    g = prof.get("gray", 255)
-    im.paste(Image.new("RGB", m.size, (g, g, g)), (pad, pad), m)
+    im.paste(Image.new("RGB", m.size, (gray, gray, gray)), (pad, pad), m)
     buf = io.BytesIO()
     im.save(buf, "PNG")
     return buf.getvalue()

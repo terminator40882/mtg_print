@@ -93,7 +93,8 @@ def info():
         "bleed_modes": imaging.BLEED_MODES,
         "watermark_modes": imaging.WATERMARK_MODES,
         "symbol_profiles": {k: {"name": v["name"], "description": v.get("description", ""),
-                                "height_mm": v.get("height_mm"), "has_shape": bool(v.get("shape"))}
+                                "height_mm": v.get("height_mm"), "has_shape": bool(v.get("shape")),
+                                "style": v.get("style", "")}
                             for k, v in symbols.PROFILES.items()},
         "symbol_size_range": symbols.SIZE_RANGE_MM,
         "papers": list(config.PAPER_SIZES_MM),
