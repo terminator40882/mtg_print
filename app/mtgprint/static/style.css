@@ -252,3 +252,4 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .sym-opt .muted { font-size: 11.5px; }
 .sym-group { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
 .sym-scroll { max-height: 520px; margin-bottom: 10px; overflow-y: auto; padding-right: 4px; }
+.sym-opt .muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

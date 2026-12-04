@@ -161,6 +161,12 @@ stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; da
 **für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
 betroffenen Karten neu erzeugt.
 
+**40 Profile:** 36 Goblinköpfe in 9 Stilen (Klassisch, Geometrisch, Niedlich, Krieger, Tribal,
+Linie, Pixel, Charaktere, Emblem) plus 4 weitere Motive. In der Auswahl sind sie nach Stil
+gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druckgröße bei 300 DPI.
+
+![Goblin-Designs nach Stil](docs/goblin-designs.png)
+
 ![Symbol-Profile](docs/symbol-profile.png)
 
 ![Kartenausschnitte unten rechts mit jedem Profil](docs/symbol-ausschnitte.png)
@@ -188,7 +194,10 @@ hinterlegt und werden in der Auflösung des Kartenbildes gerastert – sie bleib
 - **Höhe** lässt sich pro Installation anpassen (1,4–4 mm, leer = Profil-Standard).
 - Karten **ohne** erkanntes Wasserzeichen (oder Wasserzeichen „Nicht verändern“) bekommen kein Symbol.
 - Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert.
-- Neue Profile/Formen: `app/mtgprint/symbols.py` (`SHAPES` + `PROFILES`).
+- Neue Designs: eine Datei `app/mtgprint/symbol_designs/style_<name>.py` mit `STYLE` und `DESIGNS`
+  anlegen (Format wie `SHAPES` in `symbols.py`) – sie wird automatisch als Profil registriert.
+  Vorschau und Prüfung (Seitenverhältnis, Weißanteil, Platz im Rand, Ansicht bei 600/300/150 DPI):
+  `python tools/render_symbol_designs.py mtgprint/symbol_designs/style_<name>.py vorschau.png` (im Ordner `app/`).
 
 ## Bedienung – die wichtigsten Abläufe
 
