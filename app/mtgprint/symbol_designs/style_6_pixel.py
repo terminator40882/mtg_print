@@ -76,7 +76,7 @@ _P3 = [
     "..##.....##..",
 ]
 
-# 4) Grimmiger Goblin, 14×10: waagerechte Ohren, schräge böse Augen, Hakennase.
+# 4) Grimmiger Goblin, 18×10: waagerechte Ohren, schräge böse Augen, Hakennase.
 _P4 = [
     ".......####.......",
     ".....########.....",
