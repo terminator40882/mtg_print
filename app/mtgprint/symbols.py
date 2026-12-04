@@ -23,6 +23,19 @@ def _mirror(points, width):
     return [(width - x, y) for x, y in points]
 
 
+def _mx(ops, width):
+    """Ops um eine an der senkrechten Mittelachse gespiegelte Kopie ergänzen (symmetrische Formen)."""
+    out = []
+    for op, kind, geo in ops:
+        out.append((op, kind, geo))
+        if kind == "polygon":
+            out.append((op, kind, _mirror(geo, width)))
+        elif kind == "ellipse":
+            x0, y0, x1, y1 = geo
+            out.append((op, kind, (width - x1, y0, width - x0, y1)))
+    return out
+
+
 _GW, _GH = 200, 112
 _GOBLIN_LEFT_EAR = [(74, 40), (40, 30), (2, 6), (24, 40), (44, 60), (72, 70)]
 _GOBLIN_LEFT_EAR_CUT = [(62, 52), (36, 38), (54, 57)]
@@ -31,6 +44,7 @@ _GOBLIN_MOUTH = [(74, 82), (126, 82), (116, 92), (84, 92)]
 _GOBLIN_FANGS = [[(84, 82), (92, 82), (88, 89)], [(108, 82), (116, 82), (112, 89)]]
 
 SHAPES: dict[str, dict] = {
+    # Frontal: runder Schädel, riesige spitze Ohren mit Ohrmuschel, böse Augen, Hauer
     "goblin": {
         "view": (_GW, _GH),
         "ops": [
@@ -47,21 +61,124 @@ SHAPES: dict[str, dict] = {
             ("add", "polygon", _GOBLIN_FANGS[1]),
         ],
     },
+    # Seitenansicht nach links: lange Hakennase, ein großes nach hinten gerichtetes Ohr
+    "goblin_side": {
+        "view": (168, 112),
+        "ops": [
+            ("add", "ellipse", (52, 10, 132, 84)),                                   # Schädel
+            ("add", "polygon", [(56, 56), (126, 60), (116, 96), (90, 108), (66, 102), (54, 84)]),  # Kiefer
+            ("add", "polygon", [(64, 38), (34, 50), (2, 70), (30, 66), (60, 66)]),   # Hakennase
+            ("add", "polygon", [(112, 30), (140, 18), (166, 2), (150, 34), (126, 66)]),  # Ohr nach hinten
+            ("cut", "polygon", [(122, 40), (150, 18), (138, 40), (126, 54)]),        # Ohrmuschel
+            ("cut", "polygon", [(64, 34), (88, 42), (86, 50), (68, 46)]),            # Auge
+            ("cut", "polygon", [(58, 80), (92, 78), (86, 88), (62, 88)]),            # Maul
+            ("add", "polygon", [(66, 80), (74, 80), (70, 88)]),                      # Hauer
+        ],
+    },
+    # Mit Spitzhelm: Helm durch schmale schwarze Fuge vom Gesicht getrennt, Ohren darunter
+    "goblin_helmet": {
+        "view": (200, 124),
+        "ops": _mx([
+            ("add", "ellipse", (64, 24, 136, 98)),                                   # Kopf
+            ("add", "polygon", [(66, 72), (100, 72), (100, 122), (90, 120), (78, 108)]),  # Kinn
+            ("add", "polygon", [(72, 54), (40, 46), (2, 26), (26, 58), (48, 74), (72, 82)]),  # Ohr
+            ("add", "ellipse", (58, 18, 142, 62)),                                   # Helm (breiter als der Kopf)
+            ("cut", "polygon", [(56, 50), (100, 50), (100, 56), (60, 56)]),          # Helmfuge
+            ("add", "polygon", [(91, 24), (100, 0), (100, 24)]),                     # Helmspitze
+            ("cut", "polygon", [(72, 66), (94, 72), (92, 79), (76, 76)]),            # Augen
+            ("cut", "polygon", [(78, 92), (100, 92), (100, 101), (86, 101)]),        # Maul
+            ("add", "polygon", [(86, 92), (93, 92), (89.5, 99)]),                    # Hauer
+        ], 200),
+    },
+    # Frecher Goblin: breites Grinsen voller Zähne, große runde Augen, hängende Ohren
+    "goblin_grin": {
+        "view": (200, 108),
+        "ops": _mx([
+            ("add", "ellipse", (58, 8, 142, 104)),                                   # Kopf
+            ("add", "polygon", [(66, 46), (24, 50), (2, 78), (36, 72), (70, 70)]),   # hängendes Ohr
+            ("cut", "polygon", [(58, 56), (30, 60), (18, 70), (40, 66), (60, 64)]),  # Ohrmuschel
+            ("cut", "ellipse", (70, 30, 94, 54)),                                    # großes Auge
+            ("add", "ellipse", (80, 38, 90, 48)),                                    # Pupille
+            ("cut", "polygon", [(66, 64), (100, 70), (100, 94), (80, 90)]),          # breites Grinsen
+            ("add", "polygon", [(74, 69), (82, 70), (78, 77)]),                      # Zähne oben
+            ("add", "polygon", [(88, 71), (96, 72), (92, 79)]),
+            ("add", "polygon", [(86, 90), (93, 92), (90, 85)]),                      # Zähne unten
+        ], 200),
+    },
+    # Totenkopf
+    "skull": {
+        "view": (120, 128),
+        "ops": _mx([
+            ("add", "ellipse", (8, 2, 112, 98)),                                     # Schädel
+            ("add", "polygon", [(30, 80), (60, 80), (60, 126), (36, 124), (30, 112)]),  # Kiefer
+            ("cut", "ellipse", (22, 40, 54, 72)),                                    # Augenhöhle
+            ("cut", "polygon", [(60, 74), (52, 92), (60, 92)]),                      # Nase
+            ("cut", "polygon", [(41, 106), (47, 106), (47, 126), (41, 126)]),        # Zahnlücken
+            ("cut", "polygon", [(57, 106), (60, 106), (60, 126), (57, 126)]),
+        ], 120),
+    },
+    # Drachenkopf nach links: lange Schnauze, zwei geschwungene Hörner, Auge, Nüster
+    "dragon": {
+        "view": (184, 112),
+        "ops": [
+            ("add", "ellipse", (96, 30, 160, 92)),                                   # Hinterkopf
+            ("add", "polygon", [(110, 34), (44, 44), (2, 56), (6, 68), (40, 70), (104, 84)]),  # Oberkiefer
+            ("add", "polygon", [(104, 78), (64, 90), (28, 100), (50, 108), (112, 104), (140, 92)]),  # Unterkiefer
+            ("cut", "polygon", [(6, 68), (40, 70), (104, 80), (64, 90), (28, 100), (10, 90)]),  # offenes Maul
+            ("add", "polygon", [(24, 68), (32, 69), (28, 80)]),                      # Reißzähne
+            ("add", "polygon", [(52, 72), (60, 73), (56, 84)]),
+            ("add", "polygon", [(126, 36), (150, 10), (182, 0), (162, 20), (148, 46)]),  # Horn hinten
+            ("add", "polygon", [(106, 38), (114, 14), (134, 2), (126, 22), (124, 42)]),  # Horn vorne
+            ("add", "polygon", [(150, 54), (176, 46), (170, 60), (184, 66), (160, 76)]),  # Nackenzacken
+            ("cut", "polygon", [(80, 54), (108, 48), (104, 58), (88, 60)]),          # böses Auge
+            ("cut", "ellipse", (12, 52, 20, 58)),                                    # Nüster
+        ],
+    },
+    # Flamme mit ausgesparter Innenflamme
+    "flame": {
+        "view": (100, 140),
+        "ops": [
+            ("add", "polygon", [(50, 0), (60, 26), (80, 40), (94, 70), (88, 106), (70, 132), (50, 140),
+                                (30, 132), (10, 106), (6, 74), (20, 50), (30, 64), (34, 34)]),
+            ("cut", "polygon", [(52, 62), (64, 86), (68, 110), (58, 126), (42, 126), (32, 110), (38, 88), (46, 96)]),
+        ],
+    },
+    # Krone mit drei Zacken
+    "crown": {
+        "view": (150, 104),
+        "ops": _mx([
+            ("add", "polygon", [(6, 22), (36, 62), (75, 6), (75, 92), (14, 92)]),    # Zacken + Reif
+            ("add", "ellipse", (0, 8, 16, 24)),                                      # Kugeln auf den Zacken
+            ("add", "ellipse", (66, 0, 84, 18)),
+            ("add", "polygon", [(14, 96), (75, 96), (75, 104), (14, 104)]),          # Sockel
+            ("cut", "ellipse", (30, 72, 42, 84)),                                    # Edelsteine
+            ("cut", "ellipse", (69, 70, 81, 82)),
+        ], 150),
+    },
 }
 
 # ---------------------------------------------------------------------------
 # Vorgefertigte Profile (Auswahl in Einstellungen → Symbol)
+# height_mm: Symbolhöhe auf der Karte (wird verkleinert, falls der Rand schmaler ist)
+# gray: Helligkeit (255 = reines Weiß; MPC-Wasserzeichen sind ähnlich hellgrau)
+# align: "right" = rechtsbündig dort, wo das Wasserzeichen stand; "center" = mittig darauf
 # ---------------------------------------------------------------------------
+def _p(name: str, description: str, shape: str, height_mm: float, gray: int = 235, align: str = "right") -> dict:
+    return {"name": name, "description": description, "shape": shape, "height_mm": height_mm,
+            "gray": gray, "align": align}
+
+
 PROFILES: dict[str, dict] = {
     "none": {"name": "Kein Symbol", "shape": None},
-    "goblin": {
-        "name": "Goblinkopf",
-        "description": "Minimalistischer Goblinkopf mit großen spitzen Ohren, weiß auf dem schwarzen Rand.",
-        "shape": "goblin",
-        "height_mm": 2.4,    # Symbolhöhe auf der Karte (wird verkleinert, falls der Rand schmaler ist)
-        "gray": 235,         # Helligkeit (255 = reines Weiß; MPC-Wasserzeichen sind ähnlich hellgrau)
-        "align": "right",    # "right": rechtsbündig dort, wo das Wasserzeichen stand; "center": mittig darauf
-    },
+    "goblin": _p("Goblinkopf", "Frontal, große spitze Ohren, böse Augen und Hauer.", "goblin", 2.4),
+    "goblin_side": _p("Goblin seitlich", "Profil mit Hakennase und langem, nach hinten gerichtetem Ohr.",
+                      "goblin_side", 2.4),
+    "goblin_helmet": _p("Goblin mit Helm", "Spitzhelm, darunter die großen Ohren.", "goblin_helmet", 2.6),
+    "goblin_grin": _p("Goblin grinsend", "Große runde Augen, breites Grinsen, hängende Ohren.", "goblin_grin", 2.4),
+    "skull": _p("Totenkopf", "Schlichter Schädel.", "skull", 2.4),
+    "dragon": _p("Drachenkopf", "Seitlich, lange Schnauze und zwei Hörner.", "dragon", 2.6),
+    "flame": _p("Flamme", "Flamme mit ausgesparter Innenflamme.", "flame", 2.6),
+    "crown": _p("Krone", "Drei Zacken mit Kugeln.", "crown", 2.2),
 }
 DEFAULT_PROFILE = "none"
 SHAPE_VERSION = 1           # erhöhen, wenn sich eine Form ändert (PDF-Cache)

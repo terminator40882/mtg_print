@@ -35,6 +35,21 @@ def test_mask_is_black_and_white_and_recognisable(height):
     assert m[-height // 4:, : m.shape[1] // 8].max() < 64
 
 
+@pytest.mark.parametrize("pid", [k for k, v in symbols.PROFILES.items() if v.get("shape")])
+def test_every_profile_renders_and_is_placed(tmp_path, pid):
+    prof = symbols.get_profile({"profile": pid})
+    assert prof["shape"] in symbols.SHAPES and prof["name"] and prof["description"]
+    for h in (14, 28):   # ≈ 2,4 mm bei 150 / 300 DPI
+        m = np.asarray(symbols.render_mask(prof["shape"], h))
+        assert m.shape[0] == h and m.max() > 200 and m.min() == 0
+        assert 0.2 < (m > 128).mean() < 0.8          # weder leer noch ein Klotz
+    assert Image.open(io.BytesIO(symbols.preview_png(pid))).size[0] > 30
+    p = _save(_card(), tmp_path / "c.png")
+    out = imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=prof)
+    x0, y0, x1, y1 = _px(out.symbol, out.image.size)
+    assert y0 > FRAME_BOTTOM and y1 < H - B and x0 > COLLECTOR[2]
+
+
 def test_symbol_replaces_watermark(tmp_path):
     p = _save(_card(), tmp_path / "c.png")
     out = imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=GOBLIN)

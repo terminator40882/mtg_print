@@ -161,13 +161,26 @@ stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; da
 **für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
 betroffenen Karten neu erzeugt.
 
-![Goblinkopf](docs/symbol-goblin.png)
+![Symbol-Profile](docs/symbol-profile.png)
+
+![Kartenausschnitte unten rechts mit jedem Profil](docs/symbol-ausschnitte.png)
 
 ![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
 
-- **Goblinkopf:** minimalistischer Kopf mit großen spitzen Ohren, hellgrau-weiß auf dem
-  schwarzen Rand, 2,4 mm hoch (≈ 4,3 mm breit). Die Form ist als Vektor hinterlegt und wird
-  in der Auflösung des Kartenbildes gerastert – bleibt auch bei 300 DPI erkennbar.
+| Profil | Motiv | Höhe |
+|---|---|---|
+| **Goblinkopf** | frontal, große spitze Ohren mit Ohrmuschel, böse Augen, Hauer | 2,4 mm |
+| **Goblin seitlich** | Profil mit Hakennase und langem, nach hinten gerichtetem Ohr | 2,4 mm |
+| **Goblin mit Helm** | Spitzhelm, darunter die großen Ohren | 2,6 mm |
+| **Goblin grinsend** | große runde Augen, breites Grinsen voller Zähne, hängende Ohren | 2,4 mm |
+| **Totenkopf** | schlichter Schädel | 2,4 mm |
+| **Drachenkopf** | seitlich, offenes Maul mit Reißzähnen, zwei Hörner | 2,6 mm |
+| **Flamme** | Flamme mit ausgesparter Innenflamme | 2,6 mm |
+| **Krone** | drei Zacken mit Kugeln | 2,2 mm |
+
+Alle Symbole sind hellgrau-weiß auf dem schwarzen Rand. Die Formen sind als Vektoren
+hinterlegt und werden in der Auflösung des Kartenbildes gerastert – sie bleiben auch bei
+300 DPI erkennbar.
 - **Platzierung:** auf Höhe der entfernten Schrift, rechtsbündig dort, wo das Wasserzeichen
   endete. Das Symbol sitzt nur auf freiem schwarzem Rand: Stärke/Widerstand-Box, Rahmen und
   Sammlerinfos werden nicht berührt (≈ 0,15 mm Abstand), zur Schnittkante und zur runden Ecke
