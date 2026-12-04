@@ -146,31 +146,80 @@ def test_demo_crop():
     assert im.width == 760 and im.height > 300
 
 
-def test_api_symbol_profile_applies_to_cards(tmp_path):
+def test_api_symbol_per_project(tmp_path):
+    """Symbol wird pro Projekt gewählt (Nichts / Goblin); Vorschau ohne Symbol, PDF mit."""
+    import fitz
+    from mtgprint import config
     from mtgprint.main import app
 
     buf = io.BytesIO()
     _card().save(buf, "PNG")
     with TestClient(app) as c:
         info = c.get("/api/info").json()
-        assert "goblin" in info["symbol_profiles"] and info["symbol_profiles"]["goblin"]["has_shape"]
-        # Standard: klassischer Goblinkopf (defaults.json)
-        assert c.get("/api/settings").json()["symbol"]["profile"] == "goblin"
+        assert info["symbol_options"] == {"none": "Nichts", "goblin": "Goblin"}
+        assert c.get("/api/settings").json()["default_symbol"] == "goblin"   # defaults.json
         cid = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
                      files=[("files", ("wm.png", buf.getvalue(), "image/png"))]).json()["added"][0]
         card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
-        assert card["watermark_box"] and card["symbol_box"]
-        assert c.put("/api/symbol", json={"profile": "drache"}).status_code == 400
-        assert c.put("/api/symbol", json={"profile": "goblin", "height_mm": 10}).status_code == 400
-        r = c.put("/api/symbol", json={"profile": "none"}).json()
-        card2 = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
-        assert r["refreshed"] == 1 and not card2["symbol_box"] and card2["thumb"] != card["thumb"]
-        r = c.put("/api/symbol", json={"profile": "g_war_3", "height_mm": 2.2}).json()
-        assert r["settings"]["symbol"] == {"profile": "g_war_3", "height_mm": 2.2} and r["refreshed"] == 1
-        assert next(x for x in c.get("/api/cards").json() if x["id"] == cid)["symbol_box"]
+        assert card["watermark_box"] and card["symbol_box"]   # Platz frei -> Einblendung möglich
+        # Vorschau ohne eingebranntes Symbol: an der Symbolstelle bleibt es schwarz
+        thumb = Image.open(config.THUMBS_DIR / f"{cid}.jpg").convert("L")
+        x0, y0, x1, y1 = _px(card["symbol_box"], thumb.size)
+        assert np.asarray(thumb)[round(y0):round(y1), round(x0):round(x1)].max() < 60
+
+        pid = c.post("/api/projects", json={"name": "S"}).json()["id"]
+        p = c.get(f"/api/projects/{pid}").json()
+        assert p["symbol"] == "goblin"
+        c.put(f"/api/projects/{pid}", json={"pages": [[cid] + [None] * 8]})
+        assert c.put(f"/api/projects/{pid}", json={"symbol": "drache"}).status_code == 400
+
+        def symbol_brightness():
+            r = c.post(f"/api/projects/{pid}/pdf", json={}).json()
+            doc = fitz.open(config.EXPORTS_DIR / r["file"])
+            pix = doc[0].get_pixmap(dpi=300)
+            im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples).convert("L")
+            g = c.get(f"/api/projects/{pid}").json()["geometry"]["slots"][0]
+            k = 300 / 25.4
+            # Symbolbereich: rechtsbündig 3,2 mm vor der rechten, 0,7 mm über der unteren Kante
+            x1, y1 = (g["x"] + g["w"] - 3.2) * k, (g["y"] + g["h"] - 0.7) * k
+            box = np.asarray(im)[round(y1 - 1.8 * k):round(y1), round(x1 - 2.5 * k):round(x1)]
+            return box.max()
+
+        assert symbol_brightness() > 150
+        assert c.put(f"/api/projects/{pid}", json={"symbol": "none"}).json()["symbol"] == "none"
+        assert symbol_brightness() < 80
+        # neue Projekte übernehmen die letzte Wahl, Duplikate das Symbol des Originals
+        assert c.get("/api/settings").json()["default_symbol"] == "none"
+        assert c.post("/api/projects", json={"name": "T"}).json()["symbol"] == "none"
+        c.put(f"/api/projects/{pid}", json={"symbol": "goblin"})
+        assert c.post("/api/projects", json={"copy_from": pid}).json()["symbol"] == "goblin"
         assert c.get("/api/symbols/goblin/preview.png").headers["content-type"] == "image/png"
-        assert c.get("/api/symbols/demo.png", params={"profile": "goblin"}).status_code == 200
+        ov = Image.open(io.BytesIO(c.get("/api/symbols/goblin/preview.png", params={"transparent": 1}).content))
+        assert ov.mode == "RGBA" and ov.getextrema()[3][0] == 0
         assert c.get("/api/symbols/drache/preview.png").status_code == 404
+        assert c.put("/api/symbol", json={"profile": "goblin"}).status_code in (404, 405)
+
+
+def test_old_global_symbol_migrates_to_projects():
+    import json
+    from mtgprint import config, storage
+
+    pid = storage.create_project("Alt")["id"]
+    path = config.PROJECTS_DIR / f"{pid}.json"
+    data = json.loads(path.read_text())
+    data.pop("symbol")
+    path.write_text(json.dumps(data))
+    s = storage.get_settings()
+    s.pop("default_symbol")
+    s["symbol"] = {"profile": "g_war_3", "height_mm": 2.2}   # frühere globale Einstellung
+    config.SETTINGS_FILE.write_text(json.dumps(s))
+    s = storage.get_settings()
+    assert "symbol" not in s and s["default_symbol"] == "goblin"
+    assert storage.get_project(pid)["symbol"] == "goblin"
+    s["symbol"] = {"profile": "none"}
+    config.SETTINGS_FILE.write_text(json.dumps(s))
+    assert storage.get_settings()["default_symbol"] == "none"
+    assert storage.get_project(pid)["symbol"] == "goblin"   # festgeschrieben
 
 
 def test_existing_cards_get_symbol_thumbnail_without_saving_settings(tmp_path):

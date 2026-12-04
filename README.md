@@ -77,6 +77,7 @@ Ein **Druckprofil** bündelt alles, was festlegt, *wie* gedruckt wird:
 | **Papier** | A4 · 9 Karten / 13×18 randlos · 4 Karten / 13×18 mit Rand · 2 Karten quer |
 | **Kalibrierung** | ein Kalibrierprofil des gewählten Druckers (oder unkalibriert) |
 | **Bildqualität** | **1200 DPI (Standard)** / Original (verlustfrei, große PDFs) / 600 DPI (kleinere PDFs) |
+| **Schnitt & Ausgabe** | Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für Schneidemaschinen), Seitenbeschriftung; unter *Erweitert*: Kartengröße, Außen-Bleed, künstlicher Bleed, Raster-Versatz |
 
 Angelegt, umbenannt, gelöscht und bearbeitet werden Druckprofile oben im Reiter *Drucker*
 („Neu“ kopiert das aktuelle Profil, jede Änderung wird sofort gespeichert). In der **Navbar**
@@ -114,8 +115,8 @@ Karten in den nicht bedruckbaren Rand reichen.
 ## Konfiguration exportieren / als Standard hinterlegen
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
-Konfiguration als JSON (Standard-Layout, Upload-Standard, Druckoptionen und Kalibrierprofile
-beider Drucker, Druckprofile, Symbol-Profil, Ansicht) – zum Kopieren
+Konfiguration als JSON (Upload-Standard, Druckoptionen und Kalibrierprofile
+beider Drucker, Druckprofile, Standard-Symbol für neue Projekte, Ansicht) – zum Kopieren
 oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
 `_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
 Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
@@ -172,59 +173,40 @@ Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Plane
   Karten auf einmal gibt es in der Leiste *Wasserzeichen … Setzen*.
 - Standard für neue Uploads: Upload-Dialog bzw. *Einstellungen → Upload*.
 
-## Symbol unten rechts (Symbol-Profile)
+## Symbol unten rechts (pro Projekt)
 
 Wo ein Wasserzeichen geschwärzt wurde, kann stattdessen ein **kleines schwarz-weißes Symbol**
-stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; das gewählte gilt
-**für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
-betroffenen Karten neu erzeugt.
+stehen. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten rechts*):
+zurzeit **Nichts** oder **Goblin** (klassischer Goblinkopf). Es gilt für Vorschau, PDF und Druck
+dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der Bibliothek
+bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
 
-**Standard: klassischer Goblinkopf** (hinterlegt in `app/mtgprint/defaults.json`). Er ist ohne
-weiteres Zutun aktiv – auch für schon vorhandene Karten: Deren Vorschau wird beim nächsten Laden
-der Bibliothek einmalig mit Symbol neu erzeugt. Wer kein Symbol möchte, wählt „Kein Symbol“.
+Neue Projekte übernehmen die zuletzt gewählte Einstellung (anfangs Goblin, hinterlegt in
+`app/mtgprint/defaults.json`), „Duplizieren“ übernimmt das Symbol des Originals. Projekte aus
+älteren Versionen bekommen einmalig das bisher global eingestellte Symbol (Goblin, wenn eins
+aktiv war, sonst Nichts).
 
 Bei 41 echten MPC-Fill-Bildern (Kreaturen, Hexereien, Planeswalker von 17 Erstellern) sitzt der
 Goblinkopf bei 30 an dieser Stelle; die übrigen haben dort keinen freien schwarzen Rand (farbiger
 Rand, Rahmen sehr tief oder Schrift auf dem Platz).
 
-**40 Profile:** 36 Goblinköpfe in 9 Stilen (Klassisch, Geometrisch, Niedlich, Krieger, Tribal,
-Linie, Pixel, Charaktere, Emblem) plus 4 weitere Motive. In der Auswahl sind sie nach Stil
-gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druckgröße bei 300 DPI.
-
-![Goblin-Designs nach Stil](docs/goblin-designs.png)
-
-![Symbol-Profile](docs/symbol-profile.png)
-
-![Kartenausschnitte unten rechts mit jedem Profil](docs/symbol-ausschnitte.png)
-
 ![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
 
-| Profil | Motiv |
-|---|---|
-| **Goblinkopf** | frontal, große spitze Ohren mit Ohrmuschel, böse Augen, Hauer |
-| **Goblin seitlich** | Profil mit Hakennase und langem, nach hinten gerichtetem Ohr |
-| **Goblin mit Helm** | Spitzhelm, darunter die großen Ohren |
-| **Goblin grinsend** | große runde Augen, breites Grinsen voller Zähne, hängende Ohren |
-| **Totenkopf** | schlichter Schädel |
-| **Drachenkopf** | seitlich, offenes Maul mit Reißzähnen, zwei Hörner |
-| **Flamme** | Flamme mit ausgesparter Innenflamme |
-| **Krone** | drei Zacken mit Kugeln |
-
-Alle Symbole sind hellgrau-weiß auf dem schwarzen Rand. Die Formen sind als Vektoren
-hinterlegt und werden in der Auflösung des Kartenbildes gerastert.
+Das Symbol ist hellgrau-weiß auf dem schwarzen Rand. Die Form ist als Vektor hinterlegt und wird
+in der Auflösung des Kartenbildes gerastert.
 - **Platzierung – auf allen Karten an derselben Stelle:** rechtsbündig **3,2 mm** vor der rechten
   Schnittkante (bündig unter dem rechten Rahmenrand) und **0,7 mm** über der unteren Schnittkante,
-  **1,8 mm** hoch (einstellbar 1,4–3 mm). Der Platz wurde an 41 echten MPC-Fill-Bildern verschiedener
+  **1,8 mm** hoch. Der Platz wurde an 41 echten MPC-Fill-Bildern verschiedener
   Ersteller ausgemessen: Stärke/Widerstand-Box und Loyalitäts-Schild enden bei üblichen Rahmen
   ≥ 2,8 mm über der Kante, das Symbol bleibt darunter.
 - Das Symbol kommt auf **jede** Karte, deren Rand an dieser Stelle frei und schwarz ist (samt 0,25 mm
   Abstand ringsum) – auch ohne Wasserzeichen. Ein dort erkanntes Wasserzeichen wird vorher
   geschwärzt. Ist der Rand nicht schwarz, ragt ein Rahmenteil hinein oder steht dort Schrift
   (z.B. ein nicht erkanntes Wasserzeichen), entfällt es – übermalt wird nie etwas.
-- Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert.
-- Neue Designs: eine Datei `app/mtgprint/symbol_designs/style_<name>.py` mit `STYLE` und `DESIGNS`
-  anlegen (Format wie `SHAPES` in `symbols.py`) – sie wird automatisch als Profil registriert.
-  Vorschau und Prüfung (Seitenverhältnis, Weißanteil, Platz im Rand, Ansicht bei 600/300/150 DPI):
+- Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert, wenn das Projekt eins hat.
+- Weitere Motive (36 Goblin-Designs in 9 Stilen, Totenkopf, Drache, Flamme, Krone) liegen weiterhin
+  in `app/mtgprint/symbols.py` bzw. `app/mtgprint/symbol_designs/`, sind aber nicht auswählbar.
+  Freischalten: Schlüssel in `symbols.SELECTABLE` ergänzen. Vorschau und Prüfung eines Design-Stils:
   `python tools/render_symbol_designs.py mtgprint/symbol_designs/style_<name>.py vorschau.png` (im Ordner `app/`).
 
 ## Bedienung – die wichtigsten Abläufe
@@ -253,19 +235,19 @@ duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit 
 Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
 nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.
 
-**Nur relevante Einstellungen:** Papier, Raster, Abstand und Bildqualität kommen aus dem
-Druckprofil und tauchen im Projekt-Layout nicht mehr auf. Selten gebrauchte Optionen
-(Kartengröße, Bleed, Versatz, Schnittmarken-Details, weitere Druckeroptionen …) liegen
-eingeklappt unter *Erweitert* bzw. *Weitere Optionen*; der Zustand wird gemerkt.
-Marken-Details erscheinen nur, wenn Schnittmarken gedruckt werden.
+**Nur relevante Einstellungen:** Alles, was festlegt, wie gedruckt wird (Papier, Raster, Abstand,
+Bildqualität, Schnittmarken, Kartengröße, Bleed, Versatz), steht im Druckprofil; pro Projekt wird
+nur noch das Symbol unten rechts gewählt. Selten gebrauchte Optionen liegen eingeklappt unter
+*Erweitert* bzw. *Weitere Optionen*; der Zustand wird gemerkt. Marken-Details erscheinen nur,
+wenn Schnittmarken gedruckt werden.
 
 **Einzelne Karten nachdrucken:** Neues Projekt oder „Duplizieren“, nur die benötigten Slots
 belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
 Option „Auswahl“ automatisch).
 
-**Layout-Optionen pro Projekt:** Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für
-Schneidemaschinen), Kartengröße, Außen-Bleed, künstlicher Bleed, Raster-Versatz,
-Seitenbeschriftung. Papier, Raster, Abstand und Bildqualität legt das Druckprofil fest.
+**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin). Alle übrigen
+Layoutwerte kommen aus dem aktiven Druckprofil (Reiter *Drucker*) und gelten für alle Projekte.
+Bestehende Installationen übernehmen sie einmalig aus dem zuletzt geöffneten Projekt.
 
 ## 13 × 18 cm Fotopapier
 

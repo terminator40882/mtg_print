@@ -225,6 +225,15 @@ def get_profile(symbol_settings: dict | None) -> dict | None:
     return out
 
 
+# Im Reiter "Layout" pro Projekt wählbar (vorerst nur diese beiden; "goblin" = Klassisch · Goblinkopf)
+SELECTABLE = {"none": "Nichts", "goblin": "Goblin"}
+
+
+def project_symbol(key: str | None) -> dict | None:
+    """Symbol-Profil für ein Projekt (feste Standardhöhe) oder None für "Nichts"."""
+    return get_profile({"profile": key}) if key in PROFILES else None
+
+
 def slot_box(profile: dict, fx: float, fy: float, card_w_mm: float, card_h_mm: float) -> tuple:
     """Fester Platz des Symbols als Bildanteile (x0, y0, x1, y1) – auf allen Karten gleich.
 
@@ -392,3 +401,21 @@ def _dashed_round_rect(d: ImageDraw.ImageDraw, box, r: int, color, width: int, d
             acc += step
             if acc >= dash:
                 on, acc = not on, 0.0
+
+
+# Mit diesem Profil wird je Karte geprüft, ob unten rechts Platz für das Symbol ist (Vorschau-Overlay)
+PLACEMENT_PROFILE = project_symbol("goblin")
+
+
+def overlay_png(profile_id: str, height_px: int = 96) -> bytes:
+    """Symbol als transparentes PNG (ohne Rand) – für die Einblendung in der Vorschau."""
+    prof = PROFILES.get(profile_id)
+    if not prof or not prof.get("shape"):
+        raise KeyError(profile_id)
+    m = render_mask(prof["shape"], height_px)
+    g = int(prof.get("gray", 255))
+    im = Image.new("RGBA", m.size, (g, g, g, 0))
+    im.putalpha(m)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()

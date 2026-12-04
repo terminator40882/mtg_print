@@ -1,6 +1,3 @@
 {
-  "symbol": {
-    "profile": "goblin",
-    "height_mm": null
-  }
+  "default_symbol": "goblin"
 }

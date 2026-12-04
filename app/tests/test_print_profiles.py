@@ -70,3 +70,34 @@ def test_mode_switch_changes_profile_printer_and_pdf_paper():
         w, h = doc[0].rect.width / 72 * 25.4, doc[0].rect.height / 72 * 25.4
         assert abs(w - 127.0) < 0.5 and abs(h - 177.8) < 0.5
         assert c.get("/api/info").json()["spacing_modes"]["narrow"] == "Die Cutter"
+
+
+def test_profile_layout_values_migrate_and_apply():
+    # bisheriges Projekt-Layout (keine Schnittmarken, 2 mm Außen-Bleed) wird ins Druckprofil übernommen
+    proj = storage.create_project("Alt", {"cut_marks": False, "outer_bleed": 2.0, "card_w": 63.5})
+    s = storage.get_settings()
+    s["last_project"] = proj["id"]
+    for p in s["print_profiles"]:
+        p.pop("layout")
+    config.SETTINGS_FILE.write_text(json.dumps(s))
+    lay = storage.active_print_profile()["layout"]
+    assert set(lay) == set(storage.PROFILE_LAYOUT_KEYS)
+    assert lay["cut_marks"] is False and lay["outer_bleed"] == 2.0 and lay["card_w"] == 63.5
+    with TestClient(app) as c:
+        pp = c.get("/api/settings").json()["active_print_profile"]
+        assert c.put(f"/api/print-profiles/{pp}", json={"layout": {"paper": "A5"}}).status_code == 400
+        s = c.put(f"/api/print-profiles/{pp}", json={"layout": {"cut_marks": True, "outer_bleed": 99,
+                                                                "page_label": False}}).json()
+        lay = s["print_profiles"][0]["layout"]
+        assert lay["cut_marks"] and lay["outer_bleed"] == 10.0 and not lay["page_label"] and lay["card_w"] == 63.5
+        # gilt für jedes Projekt, unabhängig vom gespeicherten Projekt-Layout
+        other = c.post("/api/projects", json={"name": "Neu"}).json()
+        for p in (c.get(f"/api/projects/{proj['id']}").json(), other):
+            assert p["layout"]["cut_marks"] and p["layout"]["outer_bleed"] == 10.0 and p["layout"]["card_w"] == 63.5
+        # neues Druckprofil kopiert die Werte (unabhängig vom Original)
+        s = c.post("/api/print-profiles", json={"name": "B"}).json()
+        new = s["active_print_profile"]
+        c.put(f"/api/print-profiles/{new}", json={"layout": {"cut_marks": False}})
+        s = c.get("/api/settings").json()
+        assert [p["layout"]["cut_marks"] for p in s["print_profiles"]] == [True, False]
+        assert c.get(f"/api/projects/{other['id']}").json()["layout"]["cut_marks"] is False

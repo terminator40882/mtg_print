@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
+from copy import deepcopy
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -94,11 +95,7 @@ def info():
         "spacing_layouts": SPACING_LAYOUTS,
         "bleed_modes": imaging.BLEED_MODES,
         "watermark_modes": imaging.WATERMARK_MODES,
-        "symbol_profiles": {k: {"name": v["name"], "description": v.get("description", ""),
-                                "height_mm": v.get("height_mm"), "has_shape": bool(v.get("shape")),
-                                "style": v.get("style", "")}
-                            for k, v in symbols.PROFILES.items()},
-        "symbol_size_range": symbols.SIZE_RANGE_MM,
+        "symbol_options": symbols.SELECTABLE,
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
         "presets": {k: v for k, v in PRESETS.items()},
@@ -116,59 +113,21 @@ def get_settings():
 
 @app.patch("/api/settings")
 def patch_settings(patch: dict = Body(...)):
-    before = _symbol()
-    s = storage.update_settings(patch)
-    if "symbol" in patch and _symbol(s) != before:
-        _refresh_symbol_cards(_symbol(s))
-    return s
+    return storage.update_settings(patch)
 
 
 # ---------------------------------------------------------------------------
-# Symbol unten rechts (Profile aus symbols.py, global für alle Karten)
+# Symbol unten rechts (pro Projekt: symbols.SELECTABLE)
 # ---------------------------------------------------------------------------
-def _symbol(s: dict | None = None) -> dict | None:
-    """Aktives Symbol-Profil (oder None = kein Symbol)."""
-    return symbols.get_profile((s or storage.get_settings()).get("symbol"))
-
-
 def _symbol_key(symbol: dict | None) -> str:
-    """Kennung des Symbols, mit dem eine Vorschau erzeugt wurde."""
-    return json.dumps(symbols.cache_key(symbol))
-
-
-def _refresh_symbol_cards(symbol: dict | None) -> int:
-    """Vorschaubilder aller Karten neu erzeugen (das Symbol sitzt auf jeder Karte mit freiem
-    schwarzem Rand unten rechts). Gibt die Anzahl zurück."""
-    todo = list(storage.get_cards().values())
-    if todo:
-        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-            list(ex.map(lambda c: _refresh_card(c, symbol), todo))
-        _commit_cards(updated=todo)
-    return len(todo)
-
-
-@app.put("/api/symbol")
-def put_symbol(payload: dict = Body(...)):
-    """Symbol-Profil wählen: {"profile": "goblin", "height_mm": 2.4 | null}."""
-    prof = payload.get("profile", symbols.DEFAULT_PROFILE)
-    if prof not in symbols.PROFILES:
-        raise ValueError("Unbekanntes Symbol-Profil")
-    h = payload.get("height_mm")
-    if h is not None:
-        h = float(h)
-        lo, hi = symbols.SIZE_RANGE_MM
-        if not lo <= h <= hi:
-            raise ValueError(f"Symbolhöhe muss zwischen {lo} und {hi} mm liegen")
-    before = _symbol()
-    s = storage.update_settings({"symbol": {"profile": prof, "height_mm": h}})
-    n = _refresh_symbol_cards(_symbol(s)) if _symbol(s) != before else 0
-    return {"settings": s, "refreshed": n}
+    """Kennung der Symbol-Prüfung, mit der eine Vorschau erzeugt wurde (Vorschau ohne Symbol)."""
+    return json.dumps([symbols.cache_key(symbol), "overlay"])
 
 
 @app.get("/api/symbols/{profile_id}/preview.png")
-def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600)):
-    return Response(symbols.preview_png(profile_id, height), media_type="image/png",
-                    headers={"Cache-Control": "no-cache"})
+def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600), transparent: bool = False):
+    png = symbols.overlay_png(profile_id, height) if transparent else symbols.preview_png(profile_id, height)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.get("/api/symbols/demo.png")
@@ -218,13 +177,9 @@ def _set_detection(card: dict, w: int, h: int) -> None:
     card["detect_v"] = DETECT_V
 
 
-_CURRENT = object()
-
-
-def _refresh_card(card: dict, symbol=_CURRENT) -> dict:
+def _refresh_card(card: dict) -> dict:
     path = config.CARDS_DIR / card["file"]
-    if symbol is _CURRENT:
-        symbol = _symbol()
+    symbol = symbols.PLACEMENT_PROFILE  # nur Platz prüfen; eingeblendet wird je Projekt
     w, h = imaging.image_size(path)
     card["w"], card["h"] = w, h
     card["suggested_mode"] = imaging.suggest_mode(w, h)
@@ -408,8 +363,8 @@ def list_cards():
     if any(not c.get("phash") for c in cards.values()):
         _dedupe_library()  # Karten älterer Versionen: Pixel-Hash nachrüsten, Duplikate zusammenführen
         cards = storage.get_cards()
-    sk = _symbol_key(_symbol())
-    # neu analysieren: ältere Versionen und Vorschaubilder, deren Symbol nicht dem aktiven Profil entspricht
+    sk = _symbol_key(symbols.PLACEMENT_PROFILE)
+    # neu analysieren: ältere Versionen und Vorschaubilder mit anderer Symbol-Prüfung (z.B. eingebranntes Symbol)
     missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
@@ -632,6 +587,7 @@ def create_project(payload: dict = Body(default={})):
         base = storage.get_project(src)
         p = storage.create_project(payload.get("name") or f"{base['name']} (Kopie)", base["layout"])
         p["pages"] = [list(pg) for pg in base["pages"]]
+        p["symbol"] = base["symbol"]
         p = storage.save_project(p)
     else:
         p = storage.create_project(payload.get("name") or "Neues Projekt")
@@ -650,6 +606,11 @@ def put_project(pid: str, payload: dict = Body(...)):
     p = storage.get_project(pid)
     if "name" in payload:
         p["name"] = str(payload["name"])[:200] or p["name"]
+    if "symbol" in payload:
+        if payload["symbol"] not in symbols.SELECTABLE:
+            raise ValueError("Unbekanntes Symbol")
+        p["symbol"] = payload["symbol"]
+        storage.update_settings({"default_symbol": p["symbol"]})  # neue Projekte übernehmen die letzte Wahl
     if "layout" in payload:
         old_per = slots_per_page(storage.effective_layout(p["layout"]))
         p["layout"] = normalize_layout({**p["layout"], **payload["layout"]})
@@ -715,7 +676,8 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
-    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi, symbol=_symbol(s))
+    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi,
+                                      symbol=symbols.project_symbol(p.get("symbol")))
     _cleanup_exports()
     return out, result, p
 
@@ -946,7 +908,7 @@ def _calib_for(s: dict, printer: str, paper: str) -> str:
 def print_profile_new(payload: dict = Body(default={})):
     s = storage.get_settings()
     base = _find_print_profile(s, payload.get("copy_from") or s["active_print_profile"])
-    p = {**base, "id": "pp-" + uuid.uuid4().hex[:8]}
+    p = {**deepcopy(base), "id": "pp-" + uuid.uuid4().hex[:8]}
     p["name"] = str(payload.get("name") or "").strip()[:80] or f"{base['name']} (Kopie)"
     s["print_profiles"].append(p)
     s["active_print_profile"] = p["id"]
@@ -967,6 +929,11 @@ def print_profile_update(pp_id: str, payload: dict = Body(...)):
         if payload["paper"] not in PRESETS:
             raise ValueError("Unbekanntes Papier")
         p["paper"] = payload["paper"]
+    if "layout" in payload:
+        lay = payload["layout"]
+        if not isinstance(lay, dict) or set(lay) - set(storage.PROFILE_LAYOUT_KEYS):
+            raise ValueError("Unbekannte Layout-Einstellung im Druckprofil")
+        p["layout"] = storage.profile_layout_values({**p["layout"], **lay})
     if "quality" in payload:
         if payload["quality"] not in storage.QUALITIES:
             raise ValueError("Unbekannte Bildqualität")

@@ -83,11 +83,7 @@
           <button class="btn danger-ghost" data-action="clear-all">Alles leeren</button>
         </div>
       </details>
-      <details class="panel">
-        <summary>Layout dieses Projekts</summary>
-        <div id="project-layout"></div>
-        <button class="btn small" data-action="layout-as-default">Als Standard für neue Projekte</button>
-      </details>
+      <div class="panel" id="symbol-panel"></div>
       <details class="kbd-help">
         <summary>Tastatur</summary>
         Strg+F = Karte in den Bögen suchen · Pfeile = Slot wählen · Entf = leeren · Strg+D = duplizieren · Strg+C/V = kopieren/einfügen · Strg+Z/Y = rückgängig/wiederholen · Alt+Ziehen = kopieren statt tauschen
@@ -143,24 +139,12 @@
           <div id="settings-upload"></div>
           <button class="btn primary" data-action="settings-save-upload">Speichern</button>
         </div>
-        <div class="card-box">
-          <h2>Symbol unten rechts</h2>
-          <p class="hint">Kleines schwarz-weißes Symbol im schwarzen Rand unten rechts – auf allen Karten an derselben
-            Stelle, nur auf freiem schwarzem Rand (Wasserzeichen dort werden vorher geschwärzt).</p>
-          <div id="settings-symbol"></div>
-          <button class="btn primary" data-action="settings-save-symbol">Auf alle Karten anwenden</button>
-        </div>
       </div>
       <div class="col">
         <details class="card-box fold">
-          <summary><h2>Standard-Layout für neue Projekte</h2></summary>
-          <div id="settings-layout"></div>
-          <button class="btn primary" data-action="settings-save-layout">Speichern</button>
-        </details>
-        <details class="card-box fold">
           <summary><h2>Konfiguration exportieren</h2></summary>
-          <p class="hint">Komplette Konfiguration als JSON (Layout, Upload, Druckoptionen und Kalibrierprofile, Modus,
-            Abstand, Symbol) – z.B. um sie als Standard in <code>app/mtgprint/defaults.json</code> zu hinterlegen.</p>
+          <p class="hint">Komplette Konfiguration als JSON (Upload, Druckprofile, Druckoptionen und
+            Kalibrierprofile) – z.B. um sie als Standard in <code>app/mtgprint/defaults.json</code> zu hinterlegen.</p>
           <button class="btn primary" data-action="config-export">Konfiguration anzeigen…</button>
         </details>
         <details class="card-box fold">

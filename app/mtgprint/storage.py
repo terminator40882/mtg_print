@@ -40,8 +40,8 @@ BUILTIN_SETTINGS = {
         "use_calibration": True,
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
-    # Symbol unten rechts im schwarzen Rand (wo das Wasserzeichen geschwärzt wurde), global
-    "symbol": {"profile": symbols.DEFAULT_PROFILE, "height_mm": None},
+    # Symbol unten rechts für neue Projekte ("none" | "goblin"); folgt der letzten Auswahl im Layout
+    "default_symbol": "none",
     "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (Die Cutter); kommt aus dem aktiven Druckprofil
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
@@ -112,13 +112,12 @@ def _sanitize(s: dict) -> dict:
     s["active_profile"] = ap
     if not isinstance(s.get("ui"), dict):
         s["ui"] = {}
-    sym = s.get("symbol") if isinstance(s.get("symbol"), dict) else {}
-    s["symbol"] = sym
-    if sym.get("profile") not in symbols.PROFILES:
-        sym["profile"] = symbols.DEFAULT_PROFILE
-    h = sym.get("height_mm")
-    sym["height_mm"] = (max(symbols.SIZE_RANGE_MM[0], min(float(h), symbols.SIZE_RANGE_MM[1]))
-                        if isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 else None)
+    # früher ein globales Symbol-Profil -> wird zum Standard für Projekte ("goblin", wenn eins aktiv war)
+    old = s.pop("symbol", None)
+    if isinstance(old, dict):
+        s["default_symbol"] = "goblin" if symbols.project_symbol(old.get("profile")) else "none"
+    if s.get("default_symbol") not in symbols.SELECTABLE:
+        s["default_symbol"] = "none"
     _sync_print_profiles(s)
     return s
 
@@ -128,6 +127,9 @@ def _sanitize(s: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Felder, die das Papier-Preset eines Druckprofils im Projekt-Layout festlegt
 PAPER_PRESET_KEYS = ("paper", "borderless", "rotate_cards", "cols", "rows")
+# Layoutwerte, die das Druckprofil festlegt (Schnitt, Kartengröße, Bleed, Versatz, Ausgabe)
+PROFILE_LAYOUT_KEYS = ("cut_marks", "cut_mark_len", "cut_mark_width", "cut_mark_gap", "card_w", "card_h",
+                       "outer_bleed", "synthetic_bleed", "offset_x", "offset_y", "page_label")
 QUALITIES = {"high": "1200 DPI (Standard)", "original": "Original (verlustfrei, große PDFs)",
              "standard": "600 DPI (kleinere PDFs)"}
 MIGRATED_PROFILE_ID = "pp-default"
@@ -171,6 +173,10 @@ def _sync_print_profiles(s: dict) -> None:
         if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"] and p["id"] not in seen:
             seen.add(p["id"])
             profiles.append(p)
+    base_layout = None
+    if not profiles or any(not isinstance(p.get("layout"), dict) or set(PROFILE_LAYOUT_KEYS) - set(p["layout"])
+                           for p in profiles):
+        base_layout = normalize_layout(_last_project_layout(s) or s.get("default_layout"))
     if not profiles:
         pid = config.MODES.get(s["mode"], config.DEFAULT_PRINTER)
         p = {"id": MIGRATED_PROFILE_ID, "mode": s["mode"], "spacing": s["spacing"],
@@ -190,6 +196,8 @@ def _sync_print_profiles(s: dict) -> None:
         if not _calib_ok(s, p.get("calibration"), config.MODES[p["mode"]]):
             p["calibration"] = "default"
         p["name"] = str(p.get("name") or "").strip()[:80] or print_profile_name(p)
+        own = p.get("layout") if isinstance(p.get("layout"), dict) else {}
+        p["layout"] = profile_layout_values({**(base_layout or {}), **own})
     s["print_profiles"] = profiles
     if s.get("active_print_profile") not in {p["id"] for p in profiles}:
         s["active_print_profile"] = profiles[0]["id"]
@@ -203,12 +211,19 @@ def active_print_profile(s: dict | None = None) -> dict:
     return next(p for p in s["print_profiles"] if p["id"] == s["active_print_profile"])
 
 
+def profile_layout_values(values: dict | None) -> dict:
+    """Nur die Layoutwerte des Druckprofils, geprüft (Grenzen wie im Layout)."""
+    lay = normalize_layout({k: v for k, v in (values or {}).items() if k in PROFILE_LAYOUT_KEYS})
+    return {k: lay[k] for k in PROFILE_LAYOUT_KEYS}
+
+
 def profile_layout(layout: dict | None, s: dict | None = None) -> dict:
-    """Projekt-Layout mit Papier und Bildqualität des aktiven Druckprofils (ohne Abstand)."""
+    """Projekt-Layout mit Papier, Layoutwerten und Bildqualität des aktiven Druckprofils (ohne Abstand)."""
     s = s or get_settings()
     p = active_print_profile(s)
     preset = PRESETS[p["paper"]]["layout"]
     out = normalize_layout(layout)
+    out.update(p["layout"])
     out.update({k: preset[k] for k in PAPER_PRESET_KEYS})
     out["quality"] = p["quality"]
     return normalize_layout(out)
@@ -364,6 +379,9 @@ def get_project(pid: str) -> dict:
             raise KeyError(pid)
         data = json.loads(path.read_text(encoding="utf-8"))
         data["layout"] = normalize_layout(data.get("layout"))
+        if data.get("symbol") not in symbols.SELECTABLE:  # ältere Projekte: bisheriges globales Symbol
+            data["symbol"] = get_settings()["default_symbol"]
+            _write(path, data)  # festschreiben, damit es nicht der nächsten Auswahl folgt
         per = slots_per_page(effective_layout(data["layout"]))
         pages = data.get("pages") or [[None] * per]
         if any(len(p) != per for p in pages):
@@ -393,6 +411,7 @@ def create_project(name: str, layout: dict | None = None) -> dict:
         "name": name or "Neues Projekt",
         "created": time.time(),
         "layout": lay,
+        "symbol": s["default_symbol"],
         "pages": [[None] * slots_per_page(effective_layout(lay, s))],
     }
     return save_project(data)

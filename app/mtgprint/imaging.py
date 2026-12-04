@@ -587,11 +587,13 @@ def _pad(im: Image.Image, px_x: int, px_y: int, mode: str) -> Image.Image:
 def prepare(path: Path, card: dict, max_dpi: float | None = None,
             synthetic_bleed_mm: float = config.SYNTHETIC_BLEED_MM,
             card_w_mm: float = config.DEFAULT_CARD_W_MM,
-            card_h_mm: float = config.DEFAULT_CARD_H_MM, symbol: dict | None = None) -> Prepared:
+            card_h_mm: float = config.DEFAULT_CARD_H_MM, symbol: dict | None = None,
+            draw_symbol: bool = True) -> Prepared:
     """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed.
 
-    ``symbol``: aktives Symbol-Profil (``symbols.get_profile``) – wird dort eingesetzt, wo
-    ein Wasserzeichen geschwärzt wurde."""
+    ``symbol``: Symbol-Profil (``symbols.get_profile``) – wird unten rechts eingesetzt, wenn dort
+    freier schwarzer Rand ist. ``draw_symbol=False``: nur prüfen und die Box zurückgeben
+    (Vorschaubilder: das Symbol wird je Projekt eingeblendet)."""
     im = open_image(path)
     wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
     rotation = int(card.get("rotation", 0)) % 360
@@ -636,7 +638,8 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         rb = _rotate_box(sb, rotation)
         m = symbols.SLOT_MARGIN_MM
         if _slot_free(im, rb, (m * (1 - 2 * fx) / fw_mm, m * (1 - 2 * fy) / fh_mm)):
-            im = _draw_symbol(im, sb, symbol, rotation)
+            if draw_symbol:
+                im = _draw_symbol(im, sb, symbol, rotation)
             sym_box = rb
 
     synthetic = False
@@ -669,9 +672,10 @@ def effective_dpi(w: int, h: int, card: dict) -> float:
 
 
 def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbol: dict | None = None) -> dict:
-    """Thumbnail (Karte + Bleed) erzeugen. Gibt die Bleed-Anteile zurück."""
+    """Thumbnail (Karte + Bleed, ohne Symbol) erzeugen. Gibt die Bleed-Anteile zurück und mit
+    ``symbol`` die Box, an der das Symbol stünde (``symbol_box``; None = kein freier Rand)."""
     dpi = width_px / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
-    p = prepare(path, card, max_dpi=dpi, symbol=symbol)
+    p = prepare(path, card, max_dpi=dpi, symbol=symbol, draw_symbol=False)
     out.parent.mkdir(parents=True, exist_ok=True)
     p.image.save(out, "JPEG", quality=85, optimize=True)
     box = [round(v, 4) for v in p.watermark] if p.watermark else None

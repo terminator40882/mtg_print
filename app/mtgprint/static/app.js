@@ -150,7 +150,7 @@ function cardNotes(c) {
   const n = [];
   if (c.synthetic_bleed && c.bleed_mode !== 'none') n.push({ cls: 'ok', text: 'Ohne Padding erkannt – künstlicher Bleed' });
   if (c.watermark_box) n.push({ cls: 'ok', text: 'Wasserzeichen geschwärzt' });
-  if (c.symbol_box) n.push({ cls: 'ok', text: 'Symbol eingesetzt' });
+  if (c.symbol_box && projectSymbol()) n.push({ cls: 'ok', text: 'Symbol eingesetzt' });
   return n;
 }
 
@@ -282,7 +282,27 @@ function renderEditor() {
   renderPages();
   renderSummary();
   renderSlotPanel();
-  renderProjectLayout();
+  renderSymbolPanel();
+}
+
+// Symbol unten rechts: pro Projekt ("none" | "goblin"); Vorschau blendet es über das Kartenbild
+const projectSymbol = () => (S.project && S.project.symbol && S.project.symbol !== 'none' ? S.project.symbol : null);
+
+function renderSymbolPanel() {
+  const cur = S.project.symbol || 'none';
+  $('#symbol-panel').innerHTML = `<div class="panel-title">Symbol unten rechts</div>
+    <div class="seg seg-light sym-seg" role="group">${Object.entries(S.info.symbol_options).map(([k, label]) => `
+      <button type="button" data-symbol="${k}" class="${k === cur ? 'active' : ''}">${k !== 'none' ? `<img src="/api/symbols/${k}/preview.png?height=32&transparent=1" alt="">` : ''}${esc(label)}</button>`).join('')}</div>
+    <div class="hint">Nur auf Karten mit freiem schwarzem Rand unten rechts (Wasserzeichen dort werden vorher geschwärzt). Gilt für Vorschau, PDF und Druck dieses Projekts.</div>`;
+}
+
+async function setProjectSymbol(key) {
+  if (key === (S.project.symbol || 'none')) return;
+  await flushSave();
+  const p = await guard(() => api('PUT', `/api/projects/${S.project.id}`, { symbol: key }));
+  if (!p) return;
+  setProject(p);
+  renderPages(); renderSlotPanel(); renderSymbolPanel();
 }
 
 function renderProjectSelect() {
@@ -343,6 +363,7 @@ function renderPages() {
   const k = pxPerMm();
   const g = S.geo;
   const lay = S.project.layout;
+  const sym = projectSymbol();
   const W = g.page_w * k, H = g.page_h * k;
   const html = S.project.pages.map((page, pi) => {
     const filled = page.filter(Boolean).length;
@@ -352,8 +373,10 @@ function renderPages() {
       const card = id ? S.cardMap[id] : null;
       if (card) {
         const v = visRect(slot, card);
+        const sb = sym && card.symbol_box;
+        const ov = sb ? `<img class="sym-ov" src="/api/symbols/${sym}/preview.png?height=48&transparent=1" draggable="false" style="left:${sb[0] * 100}%;top:${sb[1] * 100}%;width:${(sb[2] - sb[0]) * 100}%;height:${(sb[3] - sb[1]) * 100}%">` : '';
         inner += `<div class="slot-img" style="left:${v.x * k}px;top:${v.y * k}px;width:${v.w * k}px;height:${v.h * k}px;border-radius:${v.rad * k}px">
-          <img src="${card.thumb}" draggable="false" style="left:${v.ix * k}px;top:${v.iy * k}px;width:${v.iw * k}px;height:${v.ih * k}px${v.rot ? ';transform:rotate(-90deg)' : ''}"></div>`;
+          <div class="slot-pic" style="left:${v.ix * k}px;top:${v.iy * k}px;width:${v.iw * k}px;height:${v.ih * k}px${v.rot ? ';transform:rotate(-90deg)' : ''}"><img src="${card.thumb}" draggable="false">${ov}</div></div>`;
       }
       const sel = S.sel && S.sel.p === pi && S.sel.s === si ? 'sel' : '';
       const low = card && card.dpi < 300 ? `<span class="lowdpi" title="Effektive Auflösung">${card.dpi} DPI</span>` : '';
@@ -462,7 +485,7 @@ function renderSummary() {
     <div class="k"><b>${n}</b><span>Karten</span></div>
     <div class="k"><b>${S.project.pages.length}</b><span>Seiten</span></div>
     <div class="k wide"><span>Papier</span> <b style="font-size:14px">${paperTxt}</b></div>
-    <div class="k wide"><span>Druckprofil</span> <b style="font-size:14px" title="${esc(pp ? ppSummary(pp) : '')}">${esc(pp ? pp.name : '–')}</b></div>${warn}`;
+    <div class="k wide" data-goto-printer title="Druckprofil im Reiter Drucker bearbeiten" style="cursor:pointer"><span>Druckprofil</span> <b style="font-size:14px" title="${esc(pp ? ppSummary(pp) : '')}">${esc(pp ? pp.name : '–')}</b></div>${warn}`;
 }
 
 function renderSlotPanel() {
@@ -484,9 +507,9 @@ function renderSlotPanel() {
     </div>`;
 }
 
-// ------------------------------------------------------------------ Layout-Formular (Projekt & Standard)
-// Papier, Raster, Abstand und Bildqualität kommen aus dem aktiven Druckprofil (Reiter Drucker).
-function layoutFormHTML(l, prefix) {
+// ------------------------------------------------------------------ Layout-Formular (Druckprofil: Schnitt & Ausgabe)
+// Papier, Raster, Abstand und Bildqualität stehen direkt im Druckprofil; hier die übrigen Layoutwerte.
+function layoutFormHTML(l, prefix, hideMarks = false) {
   // dep: Zeile nur zeigen, wenn die Bedingung zutrifft (siehe syncLayoutForm)
   const row = (inner, dep = '') => `<div class="row"${dep ? ` data-dep="${dep}"` : ''}>${inner}</div>`;
   const num = (key, label, step = 0.1, unit = 'mm', note = '', dep = '') => row(`
@@ -495,12 +518,10 @@ function layoutFormHTML(l, prefix) {
     ${note ? `<div class="note">${note}</div>` : ''}`, dep);
   const chk = (key, label, dep = '') => row(`<label class="chk full"><input type="checkbox" data-key="${key}" ${l[key] ? 'checked' : ''}> ${label}</label>`, dep);
   const adv = lsGet(`layoutAdv-${prefix}`) === '1';
-  const pp = activePP();
-  const ppInfo = pp ? `<b>${esc(pp.name)}</b> <span class="muted">(${esc(ppSummary(pp))})</span>` : '–';
   return `<div class="form" data-layout-form="${prefix}">
-    <label>Druckprofil</label><div>${ppInfo} <a href="#" class="muted" data-goto-printer title="Papier, Abstand, Kalibrierung und Bildqualität im Reiter Drucker ändern">ändern</a></div>
     ${chk('cut_marks', 'Schnittmarken drucken')}
-    ${l.hide_cut_marks ? '<div class="note">Mit dem Abstand „Die Cutter“ werden keine Schnittmarken gedruckt.</div>' : ''}
+    ${hideMarks ? '<div class="note">Mit dem Abstand „Die Cutter“ werden keine Schnittmarken gedruckt.</div>' : ''}
+    ${chk('page_label', 'Projektname/Seitenzahl in den Rand drucken')}
     <details class="adv full" data-adv="${prefix}" ${adv ? 'open' : ''}><summary>Erweitert</summary><div class="form">
       <h4>Karten</h4>
       ${num('card_w', 'Kartenbreite')}
@@ -514,17 +535,15 @@ function layoutFormHTML(l, prefix) {
       ${num('cut_mark_len', 'Markenlänge', 0.5, 'mm', '0 = bis zum Blattrand (ideal für Schneidemaschinen)', 'marks')}
       ${num('cut_mark_width', 'Linienstärke', 0.05, 'mm', '', 'marks')}
       ${num('cut_mark_gap', 'Abstand z. Bild', 0.1, 'mm', '', 'marks')}
-      <h4>Ausgabe</h4>
-      ${chk('page_label', 'Projektname/Seitenzahl in den Rand drucken')}
     </div></details></div>`;
 }
 
 // Nur relevante Felder zeigen: Marken-Details nur mit Schnittmarken
-function syncLayoutForm(root, layout) {
+function syncLayoutForm(root, hideMarks = false) {
   const form = root && $('[data-layout-form]', root);
   if (!form) return;
   const v = readLayoutForm(form);
-  const show = { marks: v.cut_marks && !(layout && layout.hide_cut_marks) };
+  const show = { marks: v.cut_marks && !hideMarks };
   $$('[data-dep]', form).forEach((el) => { el.hidden = !show[el.dataset.dep]; });
 }
 
@@ -537,29 +556,6 @@ function readLayoutForm(root) {
     else out[k] = el.value;
   });
   return out;
-}
-
-function renderProjectLayout() {
-  const box = $('#project-layout');
-  if (box.contains(document.activeElement)) return syncLayoutForm(box, S.project.layout); // nicht während der Eingabe neu zeichnen
-  box.innerHTML = layoutFormHTML(S.project.layout, 'pl');
-  syncLayoutForm(box, S.project.layout);
-}
-
-let layoutTimer = null;
-function onProjectLayoutChange() {
-  syncLayoutForm($('#project-layout'), S.project.layout);
-  clearTimeout(layoutTimer);
-  layoutTimer = setTimeout(async () => {
-    const layout = readLayoutForm($('#project-layout'));
-    await flushSave();
-    const p = await guard(() => api('PUT', `/api/projects/${S.project.id}`, { layout }));
-    if (p) {
-      setProject(p);
-      if (S.sel && S.sel.s >= S.geo.slots.length) S.sel = { p: 0, s: 0 };
-      renderPages(); renderSummary(); renderSlotPanel();
-    }
-  }, 350);
 }
 
 // ------------------------------------------------------------------ Editor-Events
@@ -660,8 +656,7 @@ function setupEditorEvents() {
     if (b.dataset.slotAct === 'edit') openCardDetail(id);
   });
 
-  $('#project-layout').addEventListener('input', onProjectLayoutChange);
-  $('#project-layout').addEventListener('change', onProjectLayoutChange);
+  $('#symbol-panel').addEventListener('click', (e) => { const b = e.target.closest('[data-symbol]'); if (b) setProjectSymbol(b.dataset.symbol); });
   $('#project-select').addEventListener('change', async (e) => { await flushSave(); openProject(e.target.value); });
   $('#lib-search').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search2').value = S.filter; renderSideLib(); });
   const findIn = $('#find-in');
@@ -766,9 +761,6 @@ function setupLibraryEvents() {
     renderLibrary();
   });
   $('#lib-search2').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search').value = S.filter; renderLibrary(); });
-  const sl = $('#settings-layout');
-  sl.addEventListener('change', () => syncLayoutForm(sl));
-  sl.addEventListener('input', () => syncLayoutForm(sl));
   $('#bulk-bleed').innerHTML = Object.entries(S.info.bleed_modes).filter(([k]) => k !== 'custom').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   $('#bulk-wm').innerHTML = Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
 }
@@ -804,7 +796,7 @@ function openCardDetail(id) {
       <label>Wasserzeichen</label><select id="cd-wm">${Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}" ${k === (c.watermark || 'auto') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <div class="note">Schrift/Logos im schwarzen Rand unten rechts (z.B. „mpcautofill.com“, „Playtest Card – Not For Sale“).
         ${c.watermark_box ? '<b>Erkannt und geschwärzt</b> (rot markiert).' : (c.watermark === 'off' ? 'Aus.' : 'Nichts erkannt.')}
-        ${c.symbol_box ? ' Symbol eingesetzt (grün markiert).' : ''}</div>
+        ${c.symbol_box && projectSymbol() ? ' Symbol eingesetzt (grün markiert).' : ''}</div>
       <div class="full muted" style="font-size:12px;line-height:1.6">
         ${c.w} × ${c.h} px · effektiv <b>${c.dpi} DPI</b> · Die gestrichelte Linie zeigt die spätere Schnittkante.</div>
       <details class="adv full"><summary>Details</summary><div class="muted" style="font-size:12px;line-height:1.6">
@@ -826,7 +818,7 @@ function openCardDetail(id) {
         Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
         $('#cd-prev', bg).appendChild(m);
       }
-      if (c.symbol_box) {
+      if (c.symbol_box && projectSymbol()) {
         const [x0, y0, x1, y1] = c.symbol_box;
         const m = document.createElement('div');
         m.className = 'wm-box sym-box';
@@ -1579,15 +1571,12 @@ async function calibAction(act) {
 
 // ------------------------------------------------------------------ Einstellungen
 function renderSettings() {
-  $('#settings-layout').innerHTML = layoutFormHTML(S.settings.default_layout, 'sl');
-  syncLayoutForm($('#settings-layout'));
   const d = S.settings.upload_defaults;
   $('#settings-upload').innerHTML = `<div class="form">
     <label>Padding</label><select id="su-mode">${Object.entries(S.info.bleed_modes).map(([k, v]) => `<option value="${k}" ${k === d.bleed_mode ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
     <label class="chk full"><input type="checkbox" id="su-corners" ${d.fill_corners ? 'checked' : ''}> Transparente Ecken füllen</label>
     <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label>
     <label class="chk full"><input type="checkbox" id="su-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand automatisch schwärzen</label></div>`;
-  renderSymbolSettings();
   $('#settings-info').innerHTML = `<div class="kv">
     <div>Version</div><div>${esc(S.info.version)}</div>
     ${Object.values(S.info.printers).map((pr) => `<div>${esc(pr.label)}</div><div><code>${esc(pr.uri || 'nicht gesetzt')}</code></div>`).join('')}
@@ -1596,44 +1585,8 @@ function renderSettings() {
     <div class="hint">Drucker-IPs (<code>PRINTER_IP</code> = Inkjet, <code>LASER_PRINTER_IP</code> = Laserdrucker), Queue-Namen, Papiertyp und Qualität werden in der <code>.env</code> festgelegt.</div>`;
 }
 
-// Symbol unten rechts: Profil-Auswahl mit Vorschau (Symbol + Kartenausschnitt vorher/nachher)
-function renderSymbolSettings() {
-  const cur = S.settings.symbol || { profile: 'none', height_mm: null };
-  const [lo, hi] = S.info.symbol_size_range;
-  // nach Stil gruppiert (Reihenfolge wie vom Server geliefert)
-  const groups = new Map();
-  Object.entries(S.info.symbol_profiles).forEach(([k, v]) => {
-    const g = v.style || '';
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push([k, v]);
-  });
-  const opt = ([k, v]) => `
-      <label class="sym-opt" title="${esc(v.description || '')}"><input type="radio" name="sym-prof" value="${k}" ${k === cur.profile ? 'checked' : ''}>
-        <span class="sym-thumb">${v.has_shape ? `<img src="/api/symbols/${k}/preview.png?height=64" alt="" loading="lazy">` : '–'}</span>
-        <span><b>${esc(v.name)}</b>${v.description ? `<br><span class="muted">${esc(v.description)}</span>` : ''}</span></label>`;
-  $('#settings-symbol').innerHTML = `<div class="sym-scroll">${[...groups].map(([g, items]) => `
-      ${g ? `<h4 class="sym-group">${esc(g)}</h4>` : ''}<div class="sym-list">${items.map(opt).join('')}</div>`).join('')}</div>
-    <div class="form">
-      <label>Höhe</label><div class="unit"><input type="number" id="sym-h" step="0.1" min="${lo}" max="${hi}" value="${cur.height_mm ?? ''}"> mm
-        <span class="muted">leer = 1,8 mm. Sitzt auf jeder Karte an derselben Stelle: 3,2 mm vor der rechten, 0,7 mm über der unteren Schnittkante – nur auf freiem schwarzem Rand.</span></div>
-    </div>
-    <div class="sym-demo"><img id="sym-demo" alt="Kartenausschnitt unten rechts"></div>`;
-  const update = () => {
-    const prof = $('input[name="sym-prof"]:checked').value;
-    const def = S.info.symbol_profiles[prof].height_mm;
-    $('#sym-h').disabled = !S.info.symbol_profiles[prof].has_shape;
-    $('#sym-h').placeholder = def ? `${fmt(def, 1)}` : '–';
-    const h = $('#sym-h').value;
-    $('#sym-demo').src = `/api/symbols/demo.png?profile=${encodeURIComponent(prof)}${h ? `&height_mm=${encodeURIComponent(h)}` : ''}`;
-  };
-  let t;
-  $$('input[name="sym-prof"]').forEach((r) => r.addEventListener('change', update));
-  $('#sym-h').addEventListener('input', () => { clearTimeout(t); t = setTimeout(update, 350); });
-  update();
-}
-
 // ------------------------------------------------------------------ Druckprofile (Navbar + Reiter Drucker)
-// Ein Druckprofil bündelt Drucker (Modus), Abstand, Papier, Kalibrierung und Bildqualität.
+// Ein Druckprofil bündelt Drucker (Modus), Abstand, Papier, Kalibrierung, Bildqualität und die übrigen Layoutwerte.
 const curPrinter = () => (S.info && S.settings ? S.info.modes[S.settings.mode] : 'inkjet') || 'inkjet';
 const isFoil = () => curPrinter() === 'laser';
 const printerLabel = () => (S.info && S.info.printers[curPrinter()] ? S.info.printers[curPrinter()].label : 'Drucker');
@@ -1712,7 +1665,12 @@ function renderPPCard() {
   const calWarn = !cal || cal.id === 'default'
     ? '<div class="note">Unkalibriert – unten unter „Kalibrierung“ ein Profil für diesen Drucker und dieses Papier anlegen.</div>'
     : cal.paper && cal.paper !== pk ? `<div class="note warn-text">Dieses Kalibrierprofil wurde für „${esc(paperLabel(cal.paper))}“ angelegt.</div>` : '';
-  box.innerHTML = `
+  if (!$('#pp-main', box)) box.innerHTML = '<div id="pp-main"></div><h3 class="pp-sub">Schnitt &amp; Ausgabe</h3><div id="pp-layout"></div>';
+  const hide = !!(S.project && S.project.layout.hide_cut_marks);
+  const lb = $('#pp-layout', box);
+  if (!lb.contains(document.activeElement)) lb.innerHTML = layoutFormHTML(p.layout, 'pp', hide);  // nicht während der Eingabe neu zeichnen
+  syncLayoutForm(lb, hide);
+  $('#pp-main', box).innerHTML = `
     <div class="pp-head">
       <h2>Druckprofil</h2>
       <select id="pp-edit-select" title="Aktives Druckprofil (auch oben in der Navbar wählbar)">${ppOptions()}</select>
@@ -1720,7 +1678,7 @@ function renderPPCard() {
       <button class="btn small" data-pp-act="rename">Umbenennen</button>
       <button class="btn small danger-ghost" data-pp-act="delete" ${ppList().length < 2 ? 'disabled title="Das letzte Druckprofil kann nicht gelöscht werden"' : ''}>Löschen</button>
     </div>
-    <div class="hint">Ein Druckprofil bündelt Drucker, Abstand, Papier, Kalibrierung und Bildqualität und gilt für alle Projekte. Änderungen werden sofort gespeichert.</div>
+    <div class="hint">Ein Druckprofil bündelt Drucker, Abstand, Papier, Kalibrierung, Bildqualität sowie Schnitt &amp; Ausgabe und gilt für alle Projekte. Änderungen werden sofort gespeichert.</div>
     <div class="form pp-form">
       <label>Drucker</label>${seg('mode', modes)}
       <label>Abstand</label>${seg('spacing', spacings)}
@@ -1767,7 +1725,18 @@ function setupPPEvents() {
       await updatePP({ [b.dataset.ppSet]: b.dataset.v });
     }
   });
+  let layoutTimer = null;
+  const onLayout = (e) => {
+    const lb = $('#pp-layout', box);
+    if (!lb.contains(e.target)) return false;
+    syncLayoutForm(lb, !!(S.project && S.project.layout.hide_cut_marks));
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(() => updatePP({ layout: readLayoutForm(lb) }), 350);
+    return true;
+  };
+  box.addEventListener('input', onLayout);
   box.addEventListener('change', async (e) => {
+    if (onLayout(e)) return;
     if (e.target.id === 'pp-edit-select') return activatePP(e.target.value);
     const k = e.target.dataset.ppSel;
     if (k) await updatePP({ [k]: e.target.value });
@@ -1870,12 +1839,6 @@ const ACTIONS = {
   },
   'clear-all': async () => { if (await confirmBox('Alles leeren', 'Alle Slots dieses Projekts leeren? (Strg+Z macht es rückgängig)', 'Leeren', true)) mutate(() => { S.project.pages = []; }); },
   'import-mpcfill': openMpcImport,
-  'layout-as-default': async () => {
-    // Werte, die das Druckprofil setzt (Abstand, Papier, Raster, Qualität), gehören nicht ins Standard-Layout
-    const skip = new Set([...Object.values(S.info.spacing_layouts).flatMap((o) => Object.keys(o)), 'paper', 'borderless', 'rotate_cards', 'cols', 'rows', 'quality']);
-    const layout = Object.fromEntries(Object.entries(S.project.layout).filter(([key]) => !skip.has(key)));
-    S.settings = await guard(() => api('PATCH', '/api/settings', { default_layout: layout }), 'Als Standard gespeichert') || S.settings;
-  },
   'print-dialog': openPrintDialog,
   'pdf-preview': () => exportPdf(false),
   'pdf-download': () => exportPdf(true),
@@ -1909,18 +1872,6 @@ const ACTIONS = {
   'printer-diagnostics': showDiagnostics,
   'cancel-all': async () => { await guard(() => api('POST', `/api/printer/jobs/cancel-all?printer=${curPrinter()}`), 'Abgebrochen'); renderJobs(); },
   'config-export': showConfigExport,
-  'settings-save-layout': async () => {
-    const r = await guard(() => api('PATCH', '/api/settings', { default_layout: readLayoutForm($('#settings-layout')) }), 'Gespeichert');
-    if (r) { S.settings = r; renderSettings(); }
-  },
-  'settings-save-symbol': async () => {
-    const h = $('#sym-h').value;
-    const r = await guard(() => api('PUT', '/api/symbol', { profile: $('input[name="sym-prof"]:checked').value, height_mm: h === '' ? null : Number(h) }));
-    if (!r) return;
-    S.settings = r.settings;
-    await loadCards(); refreshView();
-    toast(r.refreshed ? `Gespeichert – Vorschau von ${r.refreshed} Karte(n) aktualisiert` : 'Gespeichert', 'ok');
-  },
   'settings-save-upload': async () => {
     const r = await guard(() => api('PATCH', '/api/settings', { upload_defaults: { bleed_mode: $('#su-mode').value, fill_corners: $('#su-corners').checked, auto_rotate: $('#su-rotate').checked, watermark: $('#su-wm').checked ? 'auto' : 'off' } }), 'Gespeichert');
     if (r) S.settings = r;
