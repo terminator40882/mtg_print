@@ -97,7 +97,7 @@ Karten in den nicht bedruckbaren Rand reichen.
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
 Konfiguration als JSON (Standard-Layout, Upload-Standard, Druckoptionen und Kalibrierprofile
-beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Ansicht) – zum Kopieren
+beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Symbol-Profil, Ansicht) – zum Kopieren
 oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
 `_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
 Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
@@ -153,6 +153,29 @@ Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Plane
 - In der Bibliothek zeigt „Wasserzeichen geschwärzt“, wo etwas erkannt wurde; für mehrere
   Karten auf einmal gibt es in der Leiste *Wasserzeichen … Setzen*.
 - Standard für neue Uploads: Upload-Dialog bzw. *Einstellungen → Upload*.
+
+## Symbol unten rechts (Symbol-Profile)
+
+Wo ein Wasserzeichen geschwärzt wurde, kann stattdessen ein **kleines schwarz-weißes Symbol**
+stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; das gewählte gilt
+**für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
+betroffenen Karten neu erzeugt.
+
+![Goblinkopf](docs/symbol-goblin.png)
+
+![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
+
+- **Goblinkopf:** minimalistischer Kopf mit großen spitzen Ohren, hellgrau-weiß auf dem
+  schwarzen Rand, 2,4 mm hoch (≈ 4,3 mm breit). Die Form ist als Vektor hinterlegt und wird
+  in der Auflösung des Kartenbildes gerastert – bleibt auch bei 300 DPI erkennbar.
+- **Platzierung:** auf Höhe der entfernten Schrift, rechtsbündig dort, wo das Wasserzeichen
+  endete. Das Symbol sitzt nur auf freiem schwarzem Rand: Stärke/Widerstand-Box, Rahmen und
+  Sammlerinfos werden nicht berührt (≈ 0,15 mm Abstand), zur Schnittkante und zur runden Ecke
+  bleibt Abstand. Ist der Rand zu schmal, wird es verkleinert (bis 1,4 mm), sonst weggelassen.
+- **Höhe** lässt sich pro Installation anpassen (1,4–4 mm, leer = Profil-Standard).
+- Karten **ohne** erkanntes Wasserzeichen (oder Wasserzeichen „Nicht verändern“) bekommen kein Symbol.
+- Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert.
+- Neue Profile/Formen: `app/mtgprint/symbols.py` (`SHAPES` + `PROFILES`).
 
 ## Bedienung – die wichtigsten Abläufe
 

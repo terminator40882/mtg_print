@@ -10,7 +10,7 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
-from . import calibration, config
+from . import calibration, config, symbols
 from .layout import DEFAULT_LAYOUT, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
 
 _lock = threading.RLock()
@@ -37,6 +37,8 @@ BUILTIN_SETTINGS = {
         "use_calibration": True,
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
+    # Symbol unten rechts im schwarzen Rand (wo das Wasserzeichen geschwärzt wurde), global
+    "symbol": {"profile": symbols.DEFAULT_PROFILE, "height_mm": None},
     "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (schmal), global
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
@@ -104,6 +106,13 @@ def _sanitize(s: dict) -> dict:
     s["active_profile"] = ap
     if not isinstance(s.get("ui"), dict):
         s["ui"] = {}
+    sym = s.get("symbol") if isinstance(s.get("symbol"), dict) else {}
+    s["symbol"] = sym
+    if sym.get("profile") not in symbols.PROFILES:
+        sym["profile"] = symbols.DEFAULT_PROFILE
+    h = sym.get("height_mm")
+    sym["height_mm"] = (max(symbols.SIZE_RANGE_MM[0], min(float(h), symbols.SIZE_RANGE_MM[1]))
+                        if isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 else None)
     return s
 
 

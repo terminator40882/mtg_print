@@ -150,6 +150,7 @@ function cardNotes(c) {
   const n = [];
   if (c.synthetic_bleed && c.bleed_mode !== 'none') n.push({ cls: 'ok', text: 'Ohne Padding erkannt – künstlicher Bleed' });
   if (c.watermark_box) n.push({ cls: 'ok', text: 'Wasserzeichen geschwärzt' });
+  if (c.symbol_box) n.push({ cls: 'ok', text: 'Symbol eingesetzt' });
   return n;
 }
 
@@ -733,7 +734,8 @@ function openCardDetail(id) {
       <div class="note">Gilt nur für Bilder ohne Padding.</div>
       <label>Wasserzeichen</label><select id="cd-wm">${Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}" ${k === (c.watermark || 'auto') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <div class="note">Schrift/Logos im schwarzen Rand unten rechts (z.B. „mpcautofill.com“, „Playtest Card – Not For Sale“).
-        ${c.watermark_box ? '<b>Erkannt und geschwärzt</b> (rot markiert).' : (c.watermark === 'off' ? 'Aus.' : 'Nichts erkannt.')}</div>
+        ${c.watermark_box ? '<b>Erkannt und geschwärzt</b> (rot markiert).' : (c.watermark === 'off' ? 'Aus.' : 'Nichts erkannt.')}
+        ${c.symbol_box ? ' Symbol eingesetzt (grün markiert).' : ''}</div>
       <div class="full muted" style="font-size:12px;line-height:1.6">
         Datei: ${esc(c.original_name)}<br>${c.w} × ${c.h} px · effektiv <b>${c.dpi} DPI</b><br>
         Seitenverhältnis spricht für: <b>${c.suggested_mode === 'none' ? 'ohne Padding' : 'mit Padding (MPC)'}</b><br>
@@ -751,6 +753,13 @@ function openCardDetail(id) {
         const [x0, y0, x1, y1] = c.watermark_box;
         const m = document.createElement('div');
         m.className = 'wm-box';
+        Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
+        $('#cd-prev', bg).appendChild(m);
+      }
+      if (c.symbol_box) {
+        const [x0, y0, x1, y1] = c.symbol_box;
+        const m = document.createElement('div');
+        m.className = 'wm-box sym-box';
         Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
         $('#cd-prev', bg).appendChild(m);
       }
@@ -1379,12 +1388,40 @@ function renderSettings() {
     <label class="chk full"><input type="checkbox" id="su-corners" ${d.fill_corners ? 'checked' : ''}> Transparente Ecken füllen</label>
     <label class="chk full"><input type="checkbox" id="su-rotate" ${d.auto_rotate ? 'checked' : ''}> Querformat automatisch drehen</label>
     <label class="chk full"><input type="checkbox" id="su-wm" ${d.watermark !== 'off' ? 'checked' : ''}> Wasserzeichen im schwarzen Rand automatisch schwärzen</label></div>`;
+  renderSymbolSettings();
   $('#settings-info').innerHTML = `<h2>System</h2><div class="kv">
     <div>Version</div><div>${esc(S.info.version)}</div>
     ${Object.values(S.info.printers).map((pr) => `<div>${esc(pr.label)}</div><div><code>${esc(pr.uri || 'nicht gesetzt')}</code></div>`).join('')}
     <div>MPC-Bleed</div><div>0,12" (3,05 mm) je Seite – Vorlage 2,74" × 3,74"</div>
     <div>Kartenmaß</div><div>${S.info.card_default.join(' × ')} mm</div></div>
     <div class="hint">Drucker-IPs (<code>PRINTER_IP</code> = Inkjet, <code>LASER_PRINTER_IP</code> = Laserdrucker), Queue-Namen, Papiertyp und Qualität werden in der <code>.env</code> festgelegt.</div>`;
+}
+
+// Symbol unten rechts: Profil-Auswahl mit Vorschau (Symbol + Kartenausschnitt vorher/nachher)
+function renderSymbolSettings() {
+  const cur = S.settings.symbol || { profile: 'none', height_mm: null };
+  const [lo, hi] = S.info.symbol_size_range;
+  $('#settings-symbol').innerHTML = `<div class="sym-list">${Object.entries(S.info.symbol_profiles).map(([k, v]) => `
+      <label class="sym-opt"><input type="radio" name="sym-prof" value="${k}" ${k === cur.profile ? 'checked' : ''}>
+        <span class="sym-thumb">${v.has_shape ? `<img src="/api/symbols/${k}/preview.png?height=64" alt="">` : '–'}</span>
+        <span><b>${esc(v.name)}</b>${v.description ? `<br><span class="muted">${esc(v.description)}</span>` : ''}</span></label>`).join('')}</div>
+    <div class="form">
+      <label>Höhe</label><div class="unit"><input type="number" id="sym-h" step="0.1" min="${lo}" max="${hi}" value="${cur.height_mm ?? ''}"> mm
+        <span class="muted">leer = Profil-Standard; ist der Rand zu schmal, wird es automatisch kleiner</span></div>
+    </div>
+    <div class="sym-demo"><img id="sym-demo" alt="Kartenausschnitt unten rechts"></div>`;
+  const update = () => {
+    const prof = $('input[name="sym-prof"]:checked').value;
+    const def = S.info.symbol_profiles[prof].height_mm;
+    $('#sym-h').disabled = !S.info.symbol_profiles[prof].has_shape;
+    $('#sym-h').placeholder = def ? `${fmt(def, 1)}` : '–';
+    const h = $('#sym-h').value;
+    $('#sym-demo').src = `/api/symbols/demo.png?profile=${encodeURIComponent(prof)}${h ? `&height_mm=${encodeURIComponent(h)}` : ''}`;
+  };
+  let t;
+  $$('input[name="sym-prof"]').forEach((r) => r.addEventListener('change', update));
+  $('#sym-h').addEventListener('input', () => { clearTimeout(t); t = setTimeout(update, 350); });
+  update();
 }
 
 // ------------------------------------------------------------------ Druckmodus & Abstand (Navbar)
@@ -1559,6 +1596,14 @@ const ACTIONS = {
   'settings-save-layout': async () => {
     const r = await guard(() => api('PATCH', '/api/settings', { default_layout: readLayoutForm($('#settings-layout')) }), 'Gespeichert');
     if (r) { S.settings = r; renderSettings(); }
+  },
+  'settings-save-symbol': async () => {
+    const h = $('#sym-h').value;
+    const r = await guard(() => api('PUT', '/api/symbol', { profile: $('input[name="sym-prof"]:checked').value, height_mm: h === '' ? null : Number(h) }));
+    if (!r) return;
+    S.settings = r.settings;
+    await loadCards(); refreshView();
+    toast(r.refreshed ? `Gespeichert – ${r.refreshed} Karte(n) mit Wasserzeichen aktualisiert` : 'Gespeichert', 'ok');
   },
   'settings-save-upload': async () => {
     const r = await guard(() => api('PATCH', '/api/settings', { upload_defaults: { bleed_mode: $('#su-mode').value, fill_corners: $('#su-corners').checked, auto_rotate: $('#su-rotate').checked, watermark: $('#su-wm').checked ? 'auto' : 'off' } }), 'Gespeichert');

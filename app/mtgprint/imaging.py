@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
-from . import config
+from . import config, symbols
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # große MPC-Scans (1200 DPI) zulassen
 
@@ -75,6 +75,7 @@ class Prepared:
     fy: float            # Bleed oben/unten als Anteil der Bildhöhe
     synthetic: bool      # Bleed wurde künstlich erzeugt
     watermark: tuple | None = None  # geschwärzte Fläche (Bildanteile x0, y0, x1, y1)
+    symbol: tuple | None = None     # eingesetztes Symbol (Bildanteile x0, y0, x1, y1)
 
     @property
     def card_px(self) -> tuple[float, float]:
@@ -439,7 +440,81 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
         dev = np.abs(rgb[around].astype(np.int16) - np.array(color)).max(axis=1)
         if (rgb[around].max(axis=1) > WM_BLACK).mean() > WM_MAX_BG_DEV or (dev > WM_BG_TOL).mean() > WM_MAX_BG_DEV:
             return None  # Hintergrund nicht einfarbig schwarz (z.B. dunkles Bild, das bis in den Rand reicht)
-    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy()}
+    # Platz für ein Symbol (symbols.py): freie schwarze Fläche im Rand rechts der Sammlerinfos,
+    # unterhalb der Rahmenkante, mit Abstand zur Schnittkante und zur runden Kartenecke
+    R0, R1 = top, y1 - max(2, round(0.006 * ch))
+    C0 = x0 + (left_end + gap if left_end else sw)
+    C1 = x1 - round(0.055 * cw)
+    free = ((a < WM_DARK) | paint) & ~keep
+    ys_ = top + ys
+    slot = {"free": free[R0:R1, C0:C1].copy(), "origin": (C0, R0), "size": (W, H), "card_px": (cw, ch),
+            "text_cy": float(ys_[0] + ys_[-1] + 1) / 2, "span": (int(x0 + bx0), int(x0 + bx1))}
+    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy(),
+            "slot": slot}
+
+
+def symbol_box(wm: dict, profile: dict, card_w_mm: float = config.DEFAULT_CARD_W_MM,
+               card_h_mm: float = config.DEFAULT_CARD_H_MM) -> tuple | None:
+    """Wohin das Symbol kommt (Bildanteile x0, y0, x1, y1 in Originalausrichtung) oder None.
+
+    Das Symbol sitzt auf Höhe der entfernten Schrift, rechtsbündig dort, wo das Wasserzeichen
+    endete (bzw. mittig darauf), und nur auf freiem schwarzem Rand: Es berührt weder Rahmen,
+    Stärke/Widerstand-Box noch Sammlerinfos (≈ 0,15 mm Abstand) und hält Abstand zur Schnittkante.
+    Ist dort zu wenig Platz, wird es bis ``symbols.MIN_HEIGHT_MM`` verkleinert, sonst weggelassen.
+    """
+    slot = wm.get("slot") if wm else None
+    if not slot or not profile or not profile.get("shape"):
+        return None
+    free = slot["free"]
+    fh, fw = free.shape
+    ox, oy = slot["origin"]
+    W, H = slot["size"]
+    cw, ch = slot["card_px"]
+    px_mm = max(cw, ch) / max(card_w_mm, card_h_mm)   # unabhängig von der Ausrichtung
+    ratio = symbols.aspect(profile["shape"])
+    h = min(float(profile.get("height_mm", 2.4)) * px_mm, fh - 2)
+    h_min = symbols.MIN_HEIGHT_MM * px_mm
+    span0, span1 = slot["span"][0] - ox, slot["span"][1] - ox
+    while h >= h_min:
+        w = h * ratio
+        hw, hh = math.ceil(w) + 2, math.ceil(h) + 2       # samt 1 px Abstand ringsum
+        if hw <= fw and hh <= fh:
+            cy = slot["text_cy"] - oy
+            ty = int(round(min(max(cy - hh / 2, 0), fh - hh)))
+            lo, hi = max(0, span0 - hw // 2), min(fw - hw, span1 - hw + 1 + hw // 4)
+            xs = list(range(hi, lo - 1, -1))
+            if profile.get("align") == "center":
+                mid = (span0 + span1) / 2 - hw / 2
+                xs.sort(key=lambda x: abs(x - mid))
+            for dy in (0, -1, 1, -2, 2, -3, 3):
+                y = ty + dy
+                if y < 0 or y + hh > fh:
+                    continue
+                for x in xs:
+                    if free[y:y + hh, x:x + hw].all():
+                        X0 = ox + x + (hw - w) / 2
+                        Y0 = oy + y + (hh - h) / 2
+                        return (X0 / W, Y0 / H, (X0 + w) / W, (Y0 + h) / H)
+        h *= 0.9
+    return None
+
+
+def _draw_symbol(im: Image.Image, box: tuple, profile: dict, rotation: int) -> Image.Image:
+    """Symbol in Bildauflösung rastern und an ``box`` (Originalausrichtung) einsetzen."""
+    w, h = im.size
+    ow, oh = (h, w) if rotation in (90, 270) else (w, h)   # Bildgröße in Originalausrichtung
+    height_px = max(4, round((box[3] - box[1]) * oh))
+    mask = symbols.render_mask(profile["shape"], height_px)
+    tr = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+    if rotation in tr:
+        mask = mask.transpose(tr[rotation])
+    x0, y0, x1, y1 = _rotate_box(box, rotation)
+    cx, cy = (x0 + x1) / 2 * w, (y0 + y1) / 2 * h
+    pos = (round(cx - mask.width / 2), round(cy - mask.height / 2))
+    g = int(profile.get("gray", 255))
+    out = im.copy()
+    out.paste(Image.new("RGB", mask.size, (g, g, g)), pos, mask)
+    return out
 
 
 def _rotate_box(box: tuple, rotation: int) -> tuple:
@@ -532,8 +607,11 @@ def _pad(im: Image.Image, px_x: int, px_y: int, mode: str) -> Image.Image:
 def prepare(path: Path, card: dict, max_dpi: float | None = None,
             synthetic_bleed_mm: float = config.SYNTHETIC_BLEED_MM,
             card_w_mm: float = config.DEFAULT_CARD_W_MM,
-            card_h_mm: float = config.DEFAULT_CARD_H_MM) -> Prepared:
-    """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed."""
+            card_h_mm: float = config.DEFAULT_CARD_H_MM, symbol: dict | None = None) -> Prepared:
+    """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed.
+
+    ``symbol``: aktives Symbol-Profil (``symbols.get_profile``) – wird dort eingesetzt, wo
+    ein Wasserzeichen geschwärzt wurde."""
     im = open_image(path)
     wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
     rotation = int(card.get("rotation", 0)) % 360
@@ -563,10 +641,14 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     im = _to_srgb(im)
     im = _flatten(im, bool(card.get("fill_corners", True)))
 
-    wm_box = None
+    wm_box = sym_box = None
     if wm:
         im = _blackout(im, wm, rotation)
         wm_box = _rotate_box(wm["box"], rotation)
+        sb = symbol_box(wm, symbol, card_w_mm, card_h_mm) if symbol else None
+        if sb:
+            im = _draw_symbol(im, sb, symbol, rotation)
+            sym_box = _rotate_box(sb, rotation)
 
     synthetic = False
     if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
@@ -581,11 +663,12 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         fx = pad_x / im.size[0]
         fy = pad_y / im.size[1]
         synthetic = True
-        if wm_box:  # Box auf das vergrößerte Bild umrechnen
-            nw, nh = im.size
-            wm_box = ((wm_box[0] * w + pad_x) / nw, (wm_box[1] * h + pad_y) / nh,
-                      (wm_box[2] * w + pad_x) / nw, (wm_box[3] * h + pad_y) / nh)
-    return Prepared(im, fx, fy, synthetic, wm_box)
+        nw, nh = im.size
+        # Boxen auf das vergrößerte Bild umrechnen
+        wm_box, sym_box = ((None if b is None else ((b[0] * w + pad_x) / nw, (b[1] * h + pad_y) / nh,
+                                                     (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh))
+                           for b in (wm_box, sym_box))
+    return Prepared(im, fx, fy, synthetic, wm_box, sym_box)
 
 
 def effective_dpi(w: int, h: int, card: dict) -> float:
@@ -596,14 +679,15 @@ def effective_dpi(w: int, h: int, card: dict) -> float:
     return w * (1 - 2 * fx) / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
 
 
-def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360) -> dict:
+def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbol: dict | None = None) -> dict:
     """Thumbnail (Karte + Bleed) erzeugen. Gibt die Bleed-Anteile zurück."""
     dpi = width_px / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
-    p = prepare(path, card, max_dpi=dpi)
+    p = prepare(path, card, max_dpi=dpi, symbol=symbol)
     out.parent.mkdir(parents=True, exist_ok=True)
     p.image.save(out, "JPEG", quality=85, optimize=True)
     box = [round(v, 4) for v in p.watermark] if p.watermark else None
-    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": box}
+    sym = [round(v, 4) for v in p.symbol] if p.symbol else None
+    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": box, "symbol_box": sym}
 
 
 def encode_for_pdf(p: Prepared, quality: str) -> io.BytesIO:
@@ -660,7 +744,8 @@ def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float
 
 
 def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
-              synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float) -> tuple[Path | bytes, float, float]:
+              synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float,
+              symbol: dict | None = None) -> tuple[Path | bytes, float, float]:
     """Liefert (Datei oder Bilddaten, fx, fy) für die PDF – mit Festplatten-Cache.
 
     Bevorzugt einen Dateipfad: reportlab erkennt Duplikate dann am Pfad statt jedes
@@ -672,7 +757,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     key_src = json.dumps([path.name, st.st_size, int(st.st_mtime), quality, max_dpi, synthetic_bleed_mm,
                           card_w_mm, card_h_mm, card.get("bleed_mode"), card.get("bleed_mm"),
                           card.get("rotation"), card.get("fill_corners", True), card.get("bleed_fill"),
-                          card.get("watermark", "auto"), 7])
+                          card.get("watermark", "auto"), symbols.cache_key(symbol), 8])
     key = hashlib.sha1(key_src.encode()).hexdigest()[:20]
     data_path = config.CACHE_DIR / f"{key}.bin"
     meta_path = config.CACHE_DIR / f"{key}.json"
@@ -683,7 +768,7 @@ def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
     except (OSError, ValueError, KeyError):
         pass
     p = prepare(path, card, max_dpi=max_dpi, synthetic_bleed_mm=synthetic_bleed_mm,
-                card_w_mm=card_w_mm, card_h_mm=card_h_mm)
+                card_w_mm=card_w_mm, card_h_mm=card_h_mm, symbol=symbol)
     data = encode_for_pdf(p, quality).getvalue()
     try:
         config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
