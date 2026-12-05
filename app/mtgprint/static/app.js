@@ -359,6 +359,29 @@ function visRect(slot, card) {
   return v;
 }
 
+// Symbol unten rechts so einblenden, wie es gedruckt wird: hell oder schwarz, ggf. an einer Farbkante
+// zweigeteilt oder weiß auf schwarzer Ellipse. pw/ph: Größe des Kartenbilds in px.
+function symOverlayHTML(card, sym, pw, ph) {
+  const sb = sym && card.symbol_box;
+  if (!sb) return '';
+  const ink = card.symbol_ink || { left: 'light', right: 'light', split: null };
+  const pct = (b) => `left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%`;
+  const src = (i) => `/api/symbols/${sym}/preview.png?height=48&transparent=1&ink=${i}`;
+  const s = ink.split;
+  const imgs = s == null || ink.left === ink.right
+    ? `<img src="${src(ink.left)}" draggable="false">`
+    : `<img src="${src(ink.left)}" draggable="false" style="clip-path:inset(0 ${(1 - s) * 100}% 0 0)">`
+      + `<img src="${src(ink.right)}" draggable="false" style="clip-path:inset(0 0 0 ${s * 100}%)">`;
+  // gedrehte Karte: das Symbol dreht mit (Box ist dann hochkant)
+  const rot = ((+card.rotation || 0) % 360 + 360) % 360;
+  const bw = (sb[2] - sb[0]) * pw, bh = (sb[3] - sb[1]) * ph;
+  const turned = rot === 90 || rot === 270;
+  const iw = turned ? bh : bw, ih = turned ? bw : bh;
+  const inner = `<div class="sym-in" style="width:${iw}px;height:${ih}px;left:${(bw - iw) / 2}px;top:${(bh - ih) / 2}px${rot ? `;transform:rotate(${rot}deg)` : ''}">${imgs}</div>`;
+  const badge = card.symbol_badge ? `<div class="sym-badge" style="${pct(card.symbol_badge)}"></div>` : '';
+  return `${badge}<div class="sym-ov" style="${pct(sb)}">${inner}</div>`;
+}
+
 function renderPages() {
   const k = pxPerMm();
   const g = S.geo;
@@ -373,8 +396,7 @@ function renderPages() {
       const card = id ? S.cardMap[id] : null;
       if (card) {
         const v = visRect(slot, card);
-        const sb = sym && card.symbol_box;
-        const ov = sb ? `<img class="sym-ov" src="/api/symbols/${sym}/preview.png?height=48&transparent=1" draggable="false" style="left:${sb[0] * 100}%;top:${sb[1] * 100}%;width:${(sb[2] - sb[0]) * 100}%;height:${(sb[3] - sb[1]) * 100}%">` : '';
+        const ov = symOverlayHTML(card, sym, v.iw * k, v.ih * k);
         inner += `<div class="slot-img" style="left:${v.x * k}px;top:${v.y * k}px;width:${v.w * k}px;height:${v.h * k}px;border-radius:${v.rad * k}px">
           <div class="slot-pic" style="left:${v.ix * k}px;top:${v.iy * k}px;width:${v.iw * k}px;height:${v.ih * k}px${v.rot ? ';transform:rotate(-90deg)' : ''}"><img src="${card.thumb}" draggable="false">${ov}</div></div>`;
       }

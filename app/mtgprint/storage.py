@@ -40,7 +40,7 @@ BUILTIN_SETTINGS = {
         "use_calibration": True,
     },
     "mode": "normal",           # Navbar: "normal" (Inkjet) | "foil" (Folieren, Laserdrucker)
-    # Symbol unten rechts für neue Projekte ("none" | "goblin"); folgt der letzten Auswahl im Layout
+    # Nur für sehr alte Projekte ohne eigenes Symbol (früher globale Einstellung); neue Projekte: "none"
     "default_symbol": "none",
     "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (Die Cutter); kommt aus dem aktiven Druckprofil
     "profiles": [calibration.DEFAULT_PROFILE],
@@ -422,7 +422,7 @@ def create_project(name: str, layout: dict | None = None) -> dict:
         "name": name or "Neues Projekt",
         "created": time.time(),
         "layout": lay,
-        "symbol": s["default_symbol"],
+        "symbol": "none",  # standardmäßig kein Symbol; wählbar im Reiter Layout
         "pages": [[None] * slots_per_page(effective_layout(lay, s))],
     }
     return save_project(data)

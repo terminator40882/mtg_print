@@ -119,7 +119,7 @@ Karten in den nicht bedruckbaren Rand reichen.
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
 Konfiguration als JSON (Upload-Standard, Druckoptionen und Kalibrierprofile
-beider Drucker, Druckprofile, Standard-Symbol für neue Projekte, Ansicht) – zum Kopieren
+beider Drucker, Druckprofile, Ansicht) – zum Kopieren
 oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
 `_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
 Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
@@ -178,34 +178,35 @@ Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Plane
 
 ## Symbol unten rechts (pro Projekt)
 
-Wo ein Wasserzeichen geschwärzt wurde, kann stattdessen ein **kleines schwarz-weißes Symbol**
-stehen. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten rechts*):
-zurzeit **Nichts** oder **Goblin** (klassischer Goblinkopf). Es gilt für Vorschau, PDF und Druck
-dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der Bibliothek
-bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
+Unten rechts im Kartenrand kann ein **kleines Symbol** stehen, z.B. dort, wo ein Wasserzeichen
+geschwärzt wurde. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten
+rechts*): zurzeit **Nichts** oder **Goblin** (klassischer Goblinkopf). Es gilt für Vorschau, PDF
+und Druck dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der
+Bibliothek bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
 
-Neue Projekte übernehmen die zuletzt gewählte Einstellung (anfangs Goblin, hinterlegt in
-`app/mtgprint/defaults.json`), „Duplizieren“ übernimmt das Symbol des Originals. Projekte aus
-älteren Versionen bekommen einmalig das bisher global eingestellte Symbol (Goblin, wenn eins
-aktiv war, sonst Nichts).
-
-Bei 41 echten MPC-Fill-Bildern (Kreaturen, Hexereien, Planeswalker von 17 Erstellern) sitzt der
-Goblinkopf bei 30 an dieser Stelle; die übrigen haben dort keinen freien schwarzen Rand (farbiger
-Rand, Rahmen sehr tief oder Schrift auf dem Platz).
+**Standard ist „Nichts“:** Neue Projekte starten immer ohne Symbol, „Duplizieren“ übernimmt das
+Symbol des Originals. Projekte aus älteren Versionen bekommen einmalig das bisher global
+eingestellte Symbol (Goblin, wenn eins aktiv war, sonst Nichts).
 
 ![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
 
-Das Symbol ist hellgrau-weiß auf dem schwarzen Rand. Die Form ist als Vektor hinterlegt und wird
-in der Auflösung des Kartenbildes gerastert.
-- **Platzierung – auf allen Karten an derselben Stelle:** rechtsbündig **3,2 mm** vor der rechten
-  Schnittkante (bündig unter dem rechten Rahmenrand) und **0,7 mm** über der unteren Schnittkante,
-  **1,8 mm** hoch. Der Platz wurde an 41 echten MPC-Fill-Bildern verschiedener
-  Ersteller ausgemessen: Stärke/Widerstand-Box und Loyalitäts-Schild enden bei üblichen Rahmen
-  ≥ 2,8 mm über der Kante, das Symbol bleibt darunter.
-- Das Symbol kommt auf **jede** Karte, deren Rand an dieser Stelle frei und schwarz ist (samt 0,25 mm
-  Abstand ringsum) – auch ohne Wasserzeichen. Ein dort erkanntes Wasserzeichen wird vorher
-  geschwärzt. Ist der Rand nicht schwarz, ragt ein Rahmenteil hinein oder steht dort Schrift
-  (z.B. ein nicht erkanntes Wasserzeichen), entfällt es – übermalt wird nie etwas.
+**Fester Platz:** rechtsbündig **3,2 mm** vor der rechten Schnittkante (bündig unter dem rechten
+Rahmenrand), **0,7 mm** über der unteren Schnittkante, **1,8 mm** hoch, mit 0,25 mm Abstand
+ringsum. Ausgemessen an 41 echten MPC-Fill-Bildern verschiedener Ersteller: Stärke/Widerstand-Box
+und Loyalitäts-Schild enden bei üblichen Rahmen ≥ 2,8 mm über der Kante. Ein dort erkanntes
+Wasserzeichen wird vorher geschwärzt. Die Form ist als Vektor hinterlegt und wird in der Auflösung
+des Kartenbildes gerastert.
+
+Je nach Hintergrund an dieser Stelle (geprüft in fester Auflösung, damit Vorschau und Druck gleich
+entscheiden):
+
+| Hintergrund | Symbol |
+|---|---|
+| **Gleichmäßig** – schwarz, weiß, farbig oder ein feines Muster (Punkte, Raster, Schraffur; z.B. White-Border-Printings, Old-School-Karten schwarz auf weiß) | eine Farbe mit maximalem Kontrast: **hellgrau-weiß** auf dunklem, **schwarz** auf hellem Grund |
+| **Senkrechte Farbkante über die ganze Höhe** (z.B. links schwarzer Rand, rechts weiß) | **zweigeteilt**: jede Hälfte hell bzw. schwarz passend zu ihrem Grund – nur diese zwei Farben, harte Trennung ohne Verlauf |
+| **Platz belegt** (Stärke/Widerstand-Box, Loyalitätszähler, Schrift) | rückt auf derselben Höhe **nach links oder rechts** – die kürzere Strecke; nie in die abgerundete Ecke, höchstens bis zur Kartenmitte |
+| **Unruhig** auf dem ganzen Streifen (Bild, Verlauf, zu viele Farben) | **weiß auf einer kleinen schwarzen Ellipse**, an der Stelle, an der es am wenigsten Kanten (Schrift, Rahmen) verdeckt |
+
 - Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert, wenn das Projekt eins hat.
 - Weitere Motive (36 Goblin-Designs in 9 Stilen, Totenkopf, Drache, Flamme, Krone) liegen weiterhin
   in `app/mtgprint/symbols.py` bzw. `app/mtgprint/symbol_designs/`, sind aber nicht auswählbar.

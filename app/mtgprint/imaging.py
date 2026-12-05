@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
-from . import config, symbols
+from . import config, symbol_place, symbols
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # große MPC-Scans (1200 DPI) zulassen
 
@@ -76,6 +76,8 @@ class Prepared:
     synthetic: bool      # Bleed wurde künstlich erzeugt
     watermark: tuple | None = None  # geschwärzte Fläche (Bildanteile x0, y0, x1, y1)
     symbol: tuple | None = None     # eingesetztes Symbol (Bildanteile x0, y0, x1, y1)
+    symbol_ink: dict | None = None  # Farben des Symbols (symbol_place.Placement.ink_info)
+    badge: tuple | None = None      # schwarze Ellipse unter dem Symbol (Bildanteile) oder None
 
     @property
     def card_px(self) -> tuple[float, float]:
@@ -462,39 +464,108 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy()}
 
 
-SYM_DARK = 45        # Platz des Symbols: Luminanz darunter = schwarzer Rand …
-SYM_BLACK = 50       # … und kein Farbkanal heller (nicht dunkelblau/-rot)
-SYM_FREE = 0.99      # Anteil der Pixel, die so dunkel sein müssen
+# Symbol unten rechts: Platz und Farben bestimmt symbol_place (auf einem Streifen in
+# Originalausrichtung); hier nur Ausschneiden, Zurückdrehen und Einzeichnen.
+_TO_ORIG = {90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_270}
+_FROM_ORIG = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
 
 
-def _slot_free(im: Image.Image, box: tuple, margin: tuple) -> bool:
-    """Ist der Platz (Bildanteile, samt Rand ``margin``) freier schwarzer Kartenrand?"""
-    w, h = im.size
-    x0, y0 = math.floor((box[0] - margin[0]) * w), math.floor((box[1] - margin[1]) * h)
-    x1, y1 = math.ceil((box[2] + margin[0]) * w), math.ceil((box[3] + margin[1]) * h)
-    if x0 < 0 or y0 < 0 or x1 > w or y1 > h or x1 <= x0 or y1 <= y0:
-        return False
-    a = np.asarray(im.crop((x0, y0, x1, y1)).convert("RGB")).astype(np.int16)
-    lum = a.mean(axis=2)
-    return (lum < SYM_DARK).mean() >= SYM_FREE and (a.max(axis=2) < SYM_BLACK).mean() >= SYM_FREE
+def _rect_rotated(rect: tuple, rotation: int, ow: int, oh: int) -> tuple:
+    """Pixel-Rechteck (x0, y0, x1, y1) der Originalausrichtung -> im gedrehten Bild."""
+    x0, y0, x1, y1 = rect
+    if rotation == 90:    # im Uhrzeigersinn: (x, y) -> (oh-1-y, x)
+        return oh - y1, x0, oh - y0, x1
+    if rotation == 180:
+        return ow - x1, oh - y1, ow - x0, oh - y0
+    if rotation == 270:   # (x, y) -> (y, ow-1-x)
+        return y0, ow - x1, y1, ow - x0
+    return rect
 
 
-def _draw_symbol(im: Image.Image, box: tuple, profile: dict, rotation: int) -> Image.Image:
-    """Symbol in Bildauflösung rastern und an ``box`` (Originalausrichtung) einsetzen."""
-    w, h = im.size
-    ow, oh = (h, w) if rotation in (90, 270) else (w, h)   # Bildgröße in Originalausrichtung
-    height_px = max(4, round((box[3] - box[1]) * oh))
-    mask = symbols.render_mask(profile["shape"], height_px)
-    tr = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
-    if rotation in tr:
-        mask = mask.transpose(tr[rotation])
-    x0, y0, x1, y1 = _rotate_box(box, rotation)
-    cx, cy = (x0 + x1) / 2 * w, (y0 + y1) / 2 * h
-    pos = (round(cx - mask.width / 2), round(cy - mask.height / 2))
-    g = int(profile.get("gray", 255))
-    out = im.copy()
-    out.paste(Image.new("RGB", mask.size, (g, g, g)), pos, mask)
-    return out
+def _crop_orig(im: Image.Image, rect: tuple, rotation: int, ow: int, oh: int) -> Image.Image:
+    c = im.crop(_rect_rotated(rect, rotation, ow, oh))
+    return c.transpose(_TO_ORIG[rotation]) if rotation in _TO_ORIG else c
+
+
+@dataclass
+class _CardGeom:
+    """Karte in Originalausrichtung: Bildgröße, Ursprung der Schnittkante und Pixel je mm."""
+    ow: int
+    oh: int
+    ox: float
+    oy: float
+    kx: float
+    ky: float
+    cw: float
+    ch: float
+
+    def px(self, box: tuple) -> tuple:
+        return (self.ox + box[0] * self.kx, self.oy + box[1] * self.ky,
+                self.ox + box[2] * self.kx, self.oy + box[3] * self.ky)
+
+    def frac(self, box: tuple) -> tuple:
+        x0, y0, x1, y1 = self.px(box)
+        return x0 / self.ow, y0 / self.oh, x1 / self.ow, y1 / self.oh
+
+    def rect(self, box: tuple, pad: int = 0) -> tuple:
+        x0, y0, x1, y1 = self.px(box)
+        return (max(0, math.floor(x0) - pad), max(0, math.floor(y0) - pad),
+                min(self.ow, math.ceil(x1) + pad), min(self.oh, math.ceil(y1) + pad))
+
+
+def _find_place(im: Image.Image, profile: dict, rotation: int, g: _CardGeom):
+    sr = symbol_place.strip_rect(profile, g.cw, g.ch)
+    x0, y0, x1, y1 = g.rect(sr)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    real = ((x0 - g.ox) / g.kx, (y0 - g.oy) / g.ky, (x1 - g.ox) / g.kx, (y1 - g.oy) / g.ky)
+    crop = _crop_orig(im, (x0, y0, x1, y1), rotation, g.ow, g.oh).convert("RGB")
+    size = (max(4, round((real[2] - real[0]) * symbol_place.PX_MM)),
+            max(4, round((real[3] - real[1]) * symbol_place.PX_MM)))
+    crop = crop.resize(size, Image.Resampling.BOX if crop.width >= size[0] else Image.Resampling.BILINEAR)
+    return symbol_place.place(np.asarray(crop), real, g.cw, g.ch, profile)
+
+
+def _draw_place(im: Image.Image, pl, profile: dict, rotation: int, g: _CardGeom) -> Image.Image:
+    """Symbol (und ggf. die schwarze Ellipse) in Bildauflösung einzeichnen."""
+    rect = g.rect(pl.badge or pl.box, pad=1)
+    px0, py0, px1, py1 = rect
+    pw, ph = px1 - px0, py1 - py0
+    if pw < 2 or ph < 2:
+        return im
+    patch = np.asarray(_crop_orig(im, rect, rotation, g.ow, g.oh).convert("RGB")).astype(np.float32)
+    if pl.badge:
+        ss = 4
+        ex0, ey0, ex1, ey1 = g.px(pl.badge)
+        e = Image.new("L", (pw * ss, ph * ss), 0)
+        ImageDraw.Draw(e).ellipse(((ex0 - px0) * ss, (ey0 - py0) * ss, (ex1 - px0) * ss, (ey1 - py0) * ss), fill=255)
+        ea = np.asarray(e.resize((pw, ph), Image.Resampling.LANCZOS), np.float32)[..., None] / 255
+        patch = patch * (1 - ea)                    # schwarze Ellipse
+    sx0, sy0, sx1, sy1 = g.px(pl.box)
+    mask = symbols.render_mask(profile["shape"], max(4, round(sy1 - sy0)))
+    mw, mh = mask.size
+    mx = round((sx0 + sx1) / 2 - mw / 2) - px0
+    my = round((sy0 + sy1) / 2 - mh / 2) - py0
+    ink = np.empty((mh, mw, 3), np.float32)
+    cut = mw if pl.split is None else round(pl.split * mw)
+    ink[:, :cut] = symbol_place.ink_rgb(pl.inks[0], profile)   # harte Trennung, nur zwei Farben
+    ink[:, cut:] = symbol_place.ink_rgb(pl.inks[1], profile)
+    al = np.asarray(mask, np.float32)[..., None] / 255
+    # Ausschnitt von Maske und Patch, der sich überlappt
+    ax0, ay0 = max(0, -mx), max(0, -my)
+    bx0, by0 = max(0, mx), max(0, my)
+    w, h = min(mw - ax0, pw - bx0), min(mh - ay0, ph - by0)
+    if w > 0 and h > 0:
+        a = al[ay0:ay0 + h, ax0:ax0 + w]
+        patch[by0:by0 + h, bx0:bx0 + w] = (patch[by0:by0 + h, bx0:bx0 + w] * (1 - a)
+                                           + ink[ay0:ay0 + h, ax0:ax0 + w] * a)
+    out = Image.fromarray(np.clip(patch + 0.5, 0, 255).astype(np.uint8), "RGB")
+    if rotation in _FROM_ORIG:
+        out = out.transpose(_FROM_ORIG[rotation])
+    res = im.copy()
+    r = _rect_rotated(rect, rotation, g.ow, g.oh)
+    res.paste(out, (r[0], r[1]))
+    return res
 
 
 def _rotate_box(box: tuple, rotation: int) -> tuple:
@@ -591,8 +662,8 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
             draw_symbol: bool = True) -> Prepared:
     """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed.
 
-    ``symbol``: Symbol-Profil (``symbols.get_profile``) – wird unten rechts eingesetzt, wenn dort
-    freier schwarzer Rand ist. ``draw_symbol=False``: nur prüfen und die Box zurückgeben
+    ``symbol``: Symbol-Profil (``symbols.get_profile``) – wird unten rechts eingesetzt; Platz und
+    Farben bestimmt ``symbol_place``. ``draw_symbol=False``: nur bestimmen und zurückgeben
     (Vorschaubilder: das Symbol wird je Projekt eingeblendet)."""
     im = open_image(path)
     wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
@@ -623,7 +694,7 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     im = _to_srgb(im)
     im = _flatten(im, bool(card.get("fill_corners", True)))
 
-    wm_box = sym_box = None
+    wm_box = sym_box = badge_box = sym_ink = None
     if wm:
         im = _blackout(im, wm, rotation)
         wm_box = _rotate_box(wm["box"], rotation)
@@ -634,13 +705,15 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         fw_mm, fh_mm = (card_h_mm, card_w_mm) if im.width > im.height else (card_w_mm, card_h_mm)
         fxo, fyo = (fy, fx) if turned else (fx, fy)
         cwo, cho = (fh_mm, fw_mm) if turned else (fw_mm, fh_mm)
-        sb = symbols.slot_box(symbol, fxo, fyo, cwo, cho)
-        rb = _rotate_box(sb, rotation)
-        m = symbols.SLOT_MARGIN_MM
-        if _slot_free(im, rb, (m * (1 - 2 * fx) / fw_mm, m * (1 - 2 * fy) / fh_mm)):
+        ow, oh = (im.height, im.width) if turned else im.size
+        g = _CardGeom(ow, oh, fxo * ow, fyo * oh, ow * (1 - 2 * fxo) / cwo, oh * (1 - 2 * fyo) / cho, cwo, cho)
+        pl = _find_place(im, symbol, rotation, g)
+        if pl:
             if draw_symbol:
-                im = _draw_symbol(im, sb, symbol, rotation)
-            sym_box = rb
+                im = _draw_place(im, pl, symbol, rotation, g)
+            sym_box = _rotate_box(g.frac(pl.box), rotation)
+            badge_box = _rotate_box(g.frac(pl.badge), rotation) if pl.badge else None
+            sym_ink = pl.ink_info()
 
     synthetic = False
     if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
@@ -657,10 +730,10 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         synthetic = True
         nw, nh = im.size
         # Boxen auf das vergrößerte Bild umrechnen
-        wm_box, sym_box = ((None if b is None else ((b[0] * w + pad_x) / nw, (b[1] * h + pad_y) / nh,
-                                                     (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh))
-                           for b in (wm_box, sym_box))
-    return Prepared(im, fx, fy, synthetic, wm_box, sym_box)
+        wm_box, sym_box, badge_box = ((None if b is None else ((b[0] * w + pad_x) / nw, (b[1] * h + pad_y) / nh,
+                                                                (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh))
+                                      for b in (wm_box, sym_box, badge_box))
+    return Prepared(im, fx, fy, synthetic, wm_box, sym_box, sym_ink, badge_box)
 
 
 def effective_dpi(w: int, h: int, card: dict) -> float:
@@ -673,14 +746,25 @@ def effective_dpi(w: int, h: int, card: dict) -> float:
 
 def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbol: dict | None = None) -> dict:
     """Thumbnail (Karte + Bleed, ohne Symbol) erzeugen. Gibt die Bleed-Anteile zurück und mit
-    ``symbol`` die Box, an der das Symbol stünde (``symbol_box``; None = kein freier Rand)."""
+    ``symbol`` Platz und Farben, mit denen das Symbol gedruckt würde (``symbol_box``,
+    ``symbol_ink``, ``symbol_badge``)."""
     dpi = width_px / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
-    p = prepare(path, card, max_dpi=dpi, symbol=symbol, draw_symbol=False)
+    # in Druckauflösung aufbereiten, damit die Symbol-Entscheidung dieselbe ist wie im PDF
+    p = prepare(path, card, max_dpi=max(dpi, THUMB_ANALYSIS_DPI), symbol=symbol, draw_symbol=False)
+    im = p.image
+    target = round(width_px / max(1e-6, 1 - 2 * p.fx))
+    if im.width > target * 1.02:
+        im = im.resize((target, max(1, round(im.height * target / im.width))), Image.Resampling.LANCZOS)
     out.parent.mkdir(parents=True, exist_ok=True)
-    p.image.save(out, "JPEG", quality=85, optimize=True)
-    box = [round(v, 4) for v in p.watermark] if p.watermark else None
-    sym = [round(v, 4) for v in p.symbol] if p.symbol else None
-    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": box, "symbol_box": sym}
+    im.save(out, "JPEG", quality=85, optimize=True)
+
+    def r(b):
+        return [round(v, 4) for v in b] if b else None
+    return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": r(p.watermark),
+            "symbol_box": r(p.symbol), "symbol_ink": p.symbol_ink, "symbol_badge": r(p.badge)}
+
+
+THUMB_ANALYSIS_DPI = 300
 
 
 def encode_for_pdf(p: Prepared, quality: str) -> io.BytesIO:

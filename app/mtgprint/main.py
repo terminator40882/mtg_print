@@ -21,7 +21,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage, symbols
+from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage, symbol_place, symbols
 from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -129,8 +129,12 @@ def _symbol_key(symbol: dict | None) -> str:
 
 
 @app.get("/api/symbols/{profile_id}/preview.png")
-def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600), transparent: bool = False):
-    png = symbols.overlay_png(profile_id, height) if transparent else symbols.preview_png(profile_id, height)
+def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600), transparent: bool = False,
+                   ink: str = Query("light", pattern="^(light|dark)$")):
+    if transparent:  # Einblendung in der Vorschau: hell (wie gedruckt auf Dunkel) oder schwarz
+        png = symbols.overlay_png(profile_id, height, None if ink == "light" else symbol_place.DARK[0])
+    else:
+        png = symbols.preview_png(profile_id, height)
     return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
@@ -194,6 +198,7 @@ def _refresh_card(card: dict) -> dict:
     thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
                 watermark_box=thumb["watermark_box"], symbol_box=thumb["symbol_box"],
+                symbol_ink=thumb["symbol_ink"], symbol_badge=thumb["symbol_badge"],
                 symbol_key=_symbol_key(symbol))
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
@@ -614,7 +619,6 @@ def put_project(pid: str, payload: dict = Body(...)):
         if payload["symbol"] not in symbols.SELECTABLE:
             raise ValueError("Unbekanntes Symbol")
         p["symbol"] = payload["symbol"]
-        storage.update_settings({"default_symbol": p["symbol"]})  # neue Projekte übernehmen die letzte Wahl
     if "layout" in payload:
         old_per = slots_per_page(storage.effective_layout(p["layout"]))
         p["layout"] = normalize_layout({**p["layout"], **payload["layout"]})
