@@ -45,7 +45,7 @@ BUILTIN_SETTINGS = {
     "spacing": "seamless",      # Navbar: "seamless" (nahtlos) | "max" (maximaler Abstand) | "narrow" (Die Cutter); kommt aus dem aktiven Druckprofil
     "profiles": [calibration.DEFAULT_PROFILE],
     "active_profile": {pid: "default" for pid in config.PRINTERS},
-    "ui": {},                   # Browser-Einstellungen (Zoom, Schnittlinien, Bleed) als Rückfallwert
+    "ui": {},                   # Browser-Einstellungen (Zoom, Ansicht) als Rückfallwert
     "last_project": None,
     # Druckprofile (Drucker + Abstand + Papier + Kalibrierung + Qualität); leer = aus mode/spacing ableiten
     "print_profiles": [],

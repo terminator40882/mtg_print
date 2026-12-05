@@ -406,7 +406,7 @@ function renderPages() {
         style="left:${slot.x * k}px;top:${slot.y * k}px;width:${slot.w * k}px;height:${slot.h * k}px">
         ${card ? `<div class="lbl">${si + 1} · ${esc(card.name)}</div>${low}` : (id ? '<small>fehlt</small>' : si + 1)}</div>`;
     });
-    // Schnittmarken (wie im PDF) und optionale Schnittlinien
+    // Schnittmarken (wie im PDF) – die Vorschau zeigt nur Linien, die auch gedruckt werden
     if (lay.cut_marks && !lay.hide_cut_marks) {
       const off = g.outer_bleed + lay.cut_mark_gap, len = lay.cut_mark_len;
       const top = g.grid.y - off, bot = g.grid.y + g.grid.h + off, left = g.grid.x - off, right = g.grid.x + g.grid.w + off;
@@ -422,8 +422,6 @@ function renderPages() {
         inner += `<div class="cutmark" style="top:${y * k - lw / 2}px;left:${right * k}px;height:${lw}px;width:${(x1 - right) * k}px"></div>`;
       });
     }
-    g.cuts_x.forEach((x) => { inner += `<div class="cutline v" style="left:${x * k}px;top:0;height:${H}px"></div>`; });
-    g.cuts_y.forEach((y) => { inner += `<div class="cutline h" style="top:${y * k}px;left:0;width:${W}px"></div>`; });
     return `<div class="page-wrap">
       <div class="page-head"><b>Seite ${pi + 1}</b><span class="muted">${filled}/${page.length}</span>
         <button class="btn" data-page-act="up" data-p="${pi}" title="Nach vorne">↑</button>
