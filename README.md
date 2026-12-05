@@ -11,7 +11,9 @@ mit **Photo Paper Plus Glossy II** und hoher Druckqualität.
   Ungenauigkeiten beim äußeren Schnitt erzeugen so keinen weißen Blitzer.
 - Druck **treiberlos** (IPP Everywhere / AirPrint) direkt aus der Web-Oberfläche,
   Drucker-IPs kommen aus der `.env`. Zwei Drucker: **Inkjet** (Canon G650, normales Drucken)
-  und **Laserdrucker** (Folieren) – umschaltbar oben in der Navbar.
+  und **Laserdrucker** (Folieren).
+- **Druckprofile** (Drucker + Abstand + Papier + Kalibrierung + Bildqualität), in der Navbar
+  per Dropdown umschaltbar.
 - Eingebaute **Kalibrierung** (Versatz + Maßstab je Achse) mit Messseite und Probeschnitt.
 
 ## Schnellstart
@@ -53,7 +55,7 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `LASER_PRINTER_URI` | – | optional komplette URI, überschreibt `LASER_PRINTER_IP` |
 | `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
 | `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
-| `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, im Druckdialog gesperrt); `color` = Farbe erlauben |
+| `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, in den Druckoptionen gesperrt); `color` = Farbe erlauben |
 | `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
@@ -61,27 +63,47 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `PRINTER_QUEUE` | `Canon_G650` | Name der CUPS-Queue des Inkjet |
 
 Alle Druckoptionen lassen sich zusätzlich in der Oberfläche unter **Drucker** überschreiben
-(je Drucker getrennt gespeichert); dort werden auch die tatsächlich vom Drucker gemeldeten
+(je **Druckprofil** gespeichert); dort werden auch die tatsächlich vom Drucker gemeldeten
 Papiertypen angezeigt.
 
-## Navbar: Druckmodus und Abstand
+## Druckprofile (Navbar und Reiter „Drucker“)
 
-**Druckmodus – Normal / Folieren:** *Normal* druckt auf dem **Inkjet**, *Folieren* auf dem
-**Laserdrucker**. Der Modus bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
-Kalibrierseite, Probeschnitt, Reiter *Drucker* (Status, Optionen, Aufträge, Diagnose) und
-Reiter *Kalibrierung*. Jeder Drucker hat **eigene Kalibrierprofile** und ein eigenes aktives
-Profil – den Laserdrucker also genauso kalibrieren wie den Inkjet (im Modus *Folieren*).
-Im Folieren-Modus ist der Umschalter gelb und die Navbar gelb unterstrichen.
+Ein **Druckprofil** bündelt alles, was festlegt, *wie* gedruckt wird:
 
-**Abstand – Nahtlos / Maximaler Abstand / Schmal:** gilt **global für alle Projekte**
-(Vorschau, PDF, Druck, Probeschnitt).
+| Feld | Werte |
+|---|---|
+| **Drucker** | *Normal* → **Inkjet**, *Folieren* → **Laserdrucker** |
+| **Abstand** | *Nahtlos* / *Maximaler Abstand* / *Die Cutter* (siehe unten) |
+| **Papier** | A4 · 9 Karten / 13×18 randlos · 4 Karten / 13×18 mit Rand · 2 Karten quer |
+| **Kalibrierung** | ein Kalibrierprofil des gewählten Druckers (oder unkalibriert) |
+| **Bildqualität** | **1200 DPI (Standard)** / Original (verlustfrei, große PDFs) / 600 DPI (kleinere PDFs) |
+| **Druckoptionen** | CUPS-Optionen des Druckers: Papiertyp, Druckqualität, Papierzufuhr, Farbmodus und alle weiteren (★ = Empfehlung); Seitengröße nur als Rückfall, wenn der Drucker keine zum Papier passende meldet |
+| **Schnitt & Ausgabe** | Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für Schneidemaschinen), Seitenbeschriftung; unter *Erweitert*: Kartengröße, Außen-Bleed, künstlicher Bleed, Raster-Versatz |
+
+Angelegt, umbenannt, gelöscht und bearbeitet werden Druckprofile oben im Reiter *Drucker*
+(„Neu“ kopiert das aktuelle Profil, jede Änderung wird sofort gespeichert). In der **Navbar**
+steht nur das aktive Druckprofil als Dropdown – ein Wechsel gilt sofort für alle Projekte
+(Vorschau, PDF, Druck, Probeschnitt); die Seiten werden bei geändertem Raster neu umgebrochen.
+Der **Druckdialog** fragt nur noch Druckprofil, Seiten und Kopien ab; das Profil lässt sich dort
+wechseln (Seitenauswahl und Kopien bleiben erhalten). Papiertyp, Qualität, Zufuhr, Farbmodus und
+Kalibrierung kommen aus dem Druckprofil und werden dort nur zusammengefasst angezeigt.
+Ist ein Folieren-Profil aktiv, ist die Navbar gelb unterstrichen. Stimmt mit dem Drucker etwas
+nicht (offline, Queue nicht bereit, Tinte/Toner niedrig), zeigt der Reiter *Drucker* einen Punkt.
+
+Der Drucker des Profils bestimmt überall, welcher Drucker benutzt wird: Druckdialog,
+Kalibrierseite, Probeschnitt und Reiter *Drucker* (Status, Optionen, Aufträge, Diagnose,
+Kalibrierung). Jeder Drucker hat **eigene Kalibrierprofile** – den Laserdrucker also genauso
+kalibrieren wie den Inkjet (mit einem Folieren-Druckprofil). Bestehende Installationen bekommen
+beim ersten Start automatisch ein Druckprofil aus den bisherigen Einstellungen.
+
+**Abstand – Nahtlos / Maximaler Abstand / Die Cutter:**
 
 - *Nahtlos*: Karten stoßen aneinander (A4: 8 Schnitte).
 - *Maximaler Abstand*: Das Blatt wird in Spalten × Zeilen **gleich große Felder** geteilt, jede
   Karte sitzt mittig in ihrem Feld – schneidet man das Blatt gleichmäßig, hat jede Karte rundum
   gleich viel Platz. A4 3 × 3: Felder 70 × 99 mm, zwischen den Karten 7 / 11 mm, zum Blattrand
   3,5 / 5,5 mm. Die Kartenzahl pro Seite bleibt gleich.
-- *Schmal*: Nur **0,4 mm Bleed** pro Seite (auch an den Außenkanten), **2,4 mm** waagerecht
+- *Die Cutter*: Nur **0,4 mm Bleed** pro Seite (auch an den Außenkanten), **2,4 mm** waagerecht
   (1,6 mm weiß zwischen den Bildern) und **9,6 mm** senkrecht zwischen den Karten, **3 × 3 Karten**
   auf A4. Das Raster sitzt 0,4 mm über der senkrechten Mitte (6,5 mm Rand oben, 7,3 mm unten).
   Der Bleed läuft **um die runden Kartenecken herum**: Bild samt Bleed hat abgerundete Ecken mit
@@ -96,8 +118,8 @@ Karten in den nicht bedruckbaren Rand reichen.
 ## Konfiguration exportieren / als Standard hinterlegen
 
 *Einstellungen → Konfiguration exportieren* zeigt die komplette in der Oberfläche gemachte
-Konfiguration als JSON (Standard-Layout, Upload-Standard, Druckoptionen und Kalibrierprofile
-beider Drucker, aktive Profile, Druckmodus, Abstand-Einstellungen, Symbol-Profil, Ansicht) – zum Kopieren
+Konfiguration als JSON (Upload-Standard, Druckoptionen und Kalibrierprofile
+beider Drucker, Druckprofile, Ansicht) – zum Kopieren
 oder Herunterladen. Das Format entspricht `app/mtgprint/defaults.json`: Der Inhalt (ohne
 `_meta`) dort eingetragen wird zum Standard einer frischen Installation bzw. füllt fehlende
 Werte auf. Eine vorhandene `data/settings.json` hat immer Vorrang.
@@ -154,88 +176,101 @@ Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Plane
   Karten auf einmal gibt es in der Leiste *Wasserzeichen … Setzen*.
 - Standard für neue Uploads: Upload-Dialog bzw. *Einstellungen → Upload*.
 
-## Symbol unten rechts (Symbol-Profile)
+## Symbol unten rechts (pro Projekt)
 
-Wo ein Wasserzeichen geschwärzt wurde, kann stattdessen ein **kleines schwarz-weißes Symbol**
-stehen. *Einstellungen → Symbol unten rechts* bietet vorgefertigte Profile; das gewählte gilt
-**für alle Karten** (Vorschau, PDF, Druck). Beim Speichern werden die Vorschaubilder aller
-betroffenen Karten neu erzeugt.
+Unten rechts im Kartenrand kann ein **kleines Symbol** stehen, z.B. dort, wo ein Wasserzeichen
+geschwärzt wurde. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten
+rechts*): zurzeit **Nichts** oder **Goblin** (klassischer Goblinkopf). Es gilt für Vorschau, PDF
+und Druck dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der
+Bibliothek bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
 
-**Standard: klassischer Goblinkopf** (hinterlegt in `app/mtgprint/defaults.json`). Er ist ohne
-weiteres Zutun aktiv – auch für schon vorhandene Karten: Deren Vorschau wird beim nächsten Laden
-der Bibliothek einmalig mit Symbol neu erzeugt. Wer kein Symbol möchte, wählt „Kein Symbol“.
-
-Bei 41 echten MPC-Fill-Bildern (Kreaturen, Hexereien, Planeswalker von 17 Erstellern) sitzt der
-Goblinkopf bei 30 an dieser Stelle; die übrigen haben dort keinen freien schwarzen Rand (farbiger
-Rand, Rahmen sehr tief oder Schrift auf dem Platz).
-
-**40 Profile:** 36 Goblinköpfe in 9 Stilen (Klassisch, Geometrisch, Niedlich, Krieger, Tribal,
-Linie, Pixel, Charaktere, Emblem) plus 4 weitere Motive. In der Auswahl sind sie nach Stil
-gruppiert. Die kleinen Bilder unten rechts in jeder Kachel zeigen die echte Druckgröße bei 300 DPI.
-
-![Goblin-Designs nach Stil](docs/goblin-designs.png)
-
-![Symbol-Profile](docs/symbol-profile.png)
-
-![Kartenausschnitte unten rechts mit jedem Profil](docs/symbol-ausschnitte.png)
+**Standard ist „Nichts“:** Neue Projekte starten immer ohne Symbol, „Duplizieren“ übernimmt das
+Symbol des Originals. Projekte aus älteren Versionen bekommen einmalig das bisher global
+eingestellte Symbol (Goblin, wenn eins aktiv war, sonst Nichts).
 
 ![Kartenausschnitt unten rechts: vorher / nachher](docs/symbol-goblin-ausschnitt.png)
 
-| Profil | Motiv |
-|---|---|
-| **Goblinkopf** | frontal, große spitze Ohren mit Ohrmuschel, böse Augen, Hauer |
-| **Goblin seitlich** | Profil mit Hakennase und langem, nach hinten gerichtetem Ohr |
-| **Goblin mit Helm** | Spitzhelm, darunter die großen Ohren |
-| **Goblin grinsend** | große runde Augen, breites Grinsen voller Zähne, hängende Ohren |
-| **Totenkopf** | schlichter Schädel |
-| **Drachenkopf** | seitlich, offenes Maul mit Reißzähnen, zwei Hörner |
-| **Flamme** | Flamme mit ausgesparter Innenflamme |
-| **Krone** | drei Zacken mit Kugeln |
+**Fester Platz:** rechtsbündig **3,2 mm** vor der rechten Schnittkante (bündig unter dem rechten
+Rahmenrand), **0,7 mm** über der unteren Schnittkante, **1,8 mm** hoch, mit 0,25 mm Abstand
+ringsum. Ausgemessen an 41 echten MPC-Fill-Bildern verschiedener Ersteller: Stärke/Widerstand-Box
+und Loyalitäts-Schild enden bei üblichen Rahmen ≥ 2,8 mm über der Kante. Ein dort erkanntes
+Wasserzeichen wird vorher geschwärzt. Die Form ist als Vektor hinterlegt und wird in der Auflösung
+des Kartenbildes gerastert.
 
-Alle Symbole sind hellgrau-weiß auf dem schwarzen Rand. Die Formen sind als Vektoren
-hinterlegt und werden in der Auflösung des Kartenbildes gerastert.
-- **Platzierung – auf allen Karten an derselben Stelle:** rechtsbündig **3,2 mm** vor der rechten
-  Schnittkante (bündig unter dem rechten Rahmenrand) und **0,7 mm** über der unteren Schnittkante,
-  **1,8 mm** hoch (einstellbar 1,4–3 mm). Der Platz wurde an 41 echten MPC-Fill-Bildern verschiedener
-  Ersteller ausgemessen: Stärke/Widerstand-Box und Loyalitäts-Schild enden bei üblichen Rahmen
-  ≥ 2,8 mm über der Kante, das Symbol bleibt darunter.
-- Das Symbol kommt auf **jede** Karte, deren Rand an dieser Stelle frei und schwarz ist (samt 0,25 mm
-  Abstand ringsum) – auch ohne Wasserzeichen. Ein dort erkanntes Wasserzeichen wird vorher
-  geschwärzt. Ist der Rand nicht schwarz, ragt ein Rahmenteil hinein oder steht dort Schrift
-  (z.B. ein nicht erkanntes Wasserzeichen), entfällt es – übermalt wird nie etwas.
-- Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert.
-- Neue Designs: eine Datei `app/mtgprint/symbol_designs/style_<name>.py` mit `STYLE` und `DESIGNS`
-  anlegen (Format wie `SHAPES` in `symbols.py`) – sie wird automatisch als Profil registriert.
-  Vorschau und Prüfung (Seitenverhältnis, Weißanteil, Platz im Rand, Ansicht bei 600/300/150 DPI):
+Je nach Hintergrund an dieser Stelle (geprüft in fester Auflösung, damit Vorschau und Druck gleich
+entscheiden):
+
+| Hintergrund | Symbol |
+|---|---|
+| **Gleichmäßig** – schwarz, weiß, farbig oder ein feines Muster (Punkte, Raster, Schraffur; z.B. White-Border-Printings, Old-School-Karten schwarz auf weiß) | eine Farbe mit maximalem Kontrast: **hellgrau-weiß** auf dunklem, **schwarz** auf hellem Grund |
+| **Senkrechte Farbkante über die ganze Höhe** (z.B. links schwarzer Rand, rechts weiß) | **zweigeteilt**: jede Hälfte hell bzw. schwarz passend zu ihrem Grund – nur diese zwei Farben, harte Trennung ohne Verlauf |
+| **Platz belegt** (Stärke/Widerstand-Box, Loyalitätszähler, Schrift) | rückt auf derselben Höhe **nach links oder rechts** – die kürzere Strecke – und hält dann mindestens eine **halbe Symbolbreite Abstand** zu dem Element (auch zu einer Farbkante, die es nicht teilt); nie in die abgerundete Ecke, höchstens bis zur Kartenmitte |
+| **Unruhig** auf dem ganzen Streifen (Bild, Verlauf, zu viele Farben) | **weiß auf einer kleinen schwarzen Ellipse**, an der Stelle, an der es am wenigsten Kanten (Schrift, Rahmen) verdeckt. Die Ellipse ist die kleinste, die das Symbol umschließt, und hat zu den äußersten Punkten (beim Goblin Ohrspitzen und Kinn) überall denselben Abstand (0,25 mm) |
+
+- Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert, wenn das Projekt eins hat.
+- Weitere Motive (36 Goblin-Designs in 9 Stilen, Totenkopf, Drache, Flamme, Krone) liegen weiterhin
+  in `app/mtgprint/symbols.py` bzw. `app/mtgprint/symbol_designs/`, sind aber nicht auswählbar.
+  Freischalten: Schlüssel in `symbols.SELECTABLE` ergänzen. Vorschau und Prüfung eines Design-Stils:
   `python tools/render_symbol_designs.py mtgprint/symbol_designs/style_<name>.py vorschau.png` (im Ordner `app/`).
 
 ## Bedienung – die wichtigsten Abläufe
 
 **Deck drucken (MPC-Fill):** Bilder (Dateien, Ordner oder ZIP) einfach ins Browserfenster
 ziehen → „MPC-Fill“ gewählt lassen → „Direkt ins Projekt einfügen“ → **Drucken**.
-Optional die MPC-Fill-**XML** importieren (*Schnell-Aktionen*): Reihenfolge und Anzahl
-werden übernommen, Bilder werden über die Drive-ID im Dateinamen bzw. den Namen
-zugeordnet; fehlende Bilder können auf Wunsch direkt von Google Drive geladen werden.
+Dateien, die weder Bild, ZIP noch XML sind, werden mit einem Hinweis übersprungen.
+
+**MPC-Fill-Bestellung laden (XML):** Die MPC-Fill-**XML** allein ins Fenster ziehen (oder
+*Schnell-Aktionen → MPC-Fill XML importieren…* und die Datei wählen) – das genügt:
+
+- Ein Fortschrittsfenster sperrt die Oberfläche, bis alles fertig ist (Karten x / y, aktueller
+  Kartenname, Zähler für geladen / aus der Bibliothek / fehlgeschlagen; *Abbrechen* möglich).
+- Geladen werden **nur die Vorderseiten** – Rückseiten und Cardback nicht.
+- Bilder, die schon in der Bibliothek liegen (Drive-ID oder Name im Dateinamen), werden
+  übernommen; alle anderen lädt der Server von Google Drive (4 gleichzeitig, mit Wiederholung).
+- Danach entsteht ein **neues Projekt** mit dem Namen der XML-Datei (ohne „.xml“), die Karten in
+  Reihenfolge und Anzahl der Bestellung. Es wird gleich geöffnet.
+- Karten, die nicht geladen werden konnten, werden mit Grund aufgelistet.
+- Bei *Abbrechen* entsteht kein Projekt; schon geladene Bilder bleiben in der Bibliothek.
+- Voraussetzung: Der Server hat Internetzugang zu Google Drive.
+
+Werden Bilder und XML zusammen gezogen, werden erst die Bilder hochgeladen und danach wie oben
+die Vorderseiten in ein neues Projekt gesetzt (die hochgeladenen Bilder werden dabei übernommen).
+
+**Jede Karte nur einmal:** Ein Bild, das schon in der Bibliothek liegt, wird nicht noch einmal
+gespeichert – auch wenn die Datei anders heißt oder andere Metadaten hat, solange die Pixel
+gleich sind (bitgleich). Der Upload meldet es als „bereits vorhanden“, der Dateiname der Kopie
+bleibt als Alias für den MPC-Fill-Import erhalten. Ältere Bibliotheken werden beim ersten Laden
+einmalig bereinigt: Duplikate werden zusammengeführt, Projekte zeigen danach auf die verbleibende Karte.
 
 **Layout anpassen:** Karten links anklicken setzt sie in den markierten Slot (die Markierung
 springt weiter → sehr schnelles Befüllen). Drag & Drop zwischen Slots tauscht, mit **Alt**
 wird kopiert, Slot auf die Kartenliste ziehen entfernt ihn. Seiten lassen sich verschieben,
-duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren*, *Seite füllen*,
-Undo/Redo (Strg+Z / Strg+Y), Tastatursteuerung (Pfeile, Entf, Strg+D, Strg+C/V).
+duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit Rückfrage),
+*Seite füllen*, Undo/Redo (Strg+Z / Strg+Y), Tastatursteuerung (Pfeile, Entf, Strg+D, Strg+C/V).
+
+**Karte in den Bögen finden (Strg+F):** Im Layout öffnet Strg+F eine Suchleiste über den Seiten.
+Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
+nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.
+
+**Nur relevante Einstellungen:** Alles, was festlegt, wie gedruckt wird (Papier, Raster, Abstand,
+Bildqualität, Druckoptionen, Schnittmarken, Kartengröße, Bleed, Versatz), steht im Druckprofil; pro Projekt wird
+nur noch das Symbol unten rechts gewählt. Selten gebrauchte Optionen liegen eingeklappt unter
+*Erweitert* bzw. *Weitere Optionen*; der Zustand wird gemerkt. Marken-Details erscheinen nur,
+wenn Schnittmarken gedruckt werden.
 
 **Einzelne Karten nachdrucken:** Neues Projekt oder „Duplizieren“, nur die benötigten Slots
-belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` angeben.
+belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
+Option „Auswahl“ automatisch).
 
-**Layout-Optionen pro Projekt:** Kartengröße, Spalten/Zeilen, Abstand zwischen Karten
-(0 = 8 Schnitte; > 0 = Sicherheitsabstand mit Bleed gefüllt), Außen-Bleed, Raster-Versatz,
-Schnittmarken (Länge/Stärke/Abstand, „bis zum Blattrand“ für Schneidemaschinen),
-Seitenbeschriftung, Bildqualität.
+**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin). Alle übrigen
+Layoutwerte kommen aus dem aktiven Druckprofil (Reiter *Drucker*) und gelten für alle Projekte.
+Bestehende Installationen übernehmen sie einmalig aus dem zuletzt geöffneten Projekt.
 
 ## 13 × 18 cm Fotopapier
 
-13 × 18 cm entspricht 5 × 7″ (127 × 178 mm). Im Layout-Panel gibt es dafür Voreinstellungen:
+13 × 18 cm entspricht 5 × 7″ (127 × 178 mm). Im Druckprofil (Feld *Papier*) gibt es dafür:
 
-| Voreinstellung | Karten | Hinweise |
+| Papier | Karten | Hinweise |
 |---|---|---|
 | **13×18 randlos** | 4 (2 × 2, hochkant) | Nur 0,5 mm Papier pro Seite übrig – der Bleed läuft über die Blattkante. Schnittmarken sitzen als kurze weiße/schwarze Striche direkt am Blattrand; meist reichen die 2 Schnitte in der Mitte plus Kanten nachschneiden. |
 | **13×18 mit Rand** | 2 (quer, 90° gedreht) | Funktioniert ohne Randlosdruck, Karten liegen sicher im bedruckbaren Bereich. |
@@ -246,19 +281,22 @@ Meldung ab, statt still mit Rand zu drucken (dann würden die Außenkarten abges
 
 **Wichtig bei randlos:** Canon-Drucker vergrößern beim Randlosdruck oft minimal (Überdruck
 über die Kante). Deshalb für „13×18 randlos“ ein **eigenes Kalibrierprofil** anlegen: Im Reiter
-Kalibrierung Papier „13×18 randlos“ wählen, Kalibrierseite drucken (Messlinien 15 mm vom Rand),
-messen, übernehmen. Der Maßstab-Ausgleich korrigiert die Vergrößerung. Beim Drucken wird das
-zum Papier passende Profil automatisch vorgewählt.
+*Drucker* unter Kalibrierung Papier „13×18 randlos“ wählen, Kalibrierseite drucken (Messlinien
+15 mm vom Rand), messen, übernehmen. Der Maßstab-Ausgleich korrigiert die Vergrößerung. Am
+besten ein eigenes Druckprofil „13×18 randlos“ mit diesem Kalibrierprofil anlegen.
 
-## Kalibrierung (Reiter „Kalibrierung“)
+## Kalibrierung (Reiter „Drucker“)
 
-Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus:
+Jeder Drucker druckt etwas versetzt und minimal skaliert. So gleichst du das aus (Abschnitt
+*Kalibrierung* unten im Reiter *Drucker*, für den Drucker des aktiven Druckprofils):
 
 1. **Neues Profil** anlegen (z.B. „Glossy II“) – verschiedene Papiere können sich unterschiedlich verhalten.
 2. **Kalibrierseite drucken** (gleiches Papier!).
 3. Mit einem Stahllineal von der **linken** Papierkante zur Mitte der Linien **A** und **B**,
    von der **oberen** Kante zu **C** und **D** messen und eintragen → *Berechnen* → *Übernehmen*.
    Die App berechnet Versatz und Maßstab je Achse und korrigiert ab dann jede Seite.
+   Neue bzw. übernommene Profile werden automatisch im aktiven Druckprofil verwendet; sonst
+   *Für dieses Druckprofil verwenden* oder oben im Druckprofil auswählen.
 4. Erneut drucken und messen verfeinert das Ergebnis (die Messung wird mit der aktiven
    Korrektur verrechnet). Feinjustage per ±-Buttons ist ebenfalls möglich.
 5. **Rand prüfen:** Die Messlinien und die vier Skalen „Rand (mm)“ (je eine pro Kante, Striche

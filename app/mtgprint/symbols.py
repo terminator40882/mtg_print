@@ -1,8 +1,8 @@
-"""Kleine Schwarz-Weiß-Symbole unten rechts im schwarzen Rand.
+"""Kleine Schwarz-Weiß-Symbole unten rechts im Kartenrand.
 
-Dort, wo ein Wasserzeichen (z.B. "mpcautofill.com") geschwärzt wurde, kann ein kleines
-einfarbiges Symbol eingesetzt werden. Welches, bestimmt ein **Symbol-Profil**
-(Einstellungen → Symbol); es gilt global für alle Karten (Vorschau, PDF, Druck).
+Dort, wo z.B. ein Wasserzeichen ("mpcautofill.com") geschwärzt wurde, kann ein kleines
+einfarbiges Symbol eingesetzt werden. Welches, wählt jedes Projekt (Reiter Layout); Platz und
+Farben je Karte bestimmt ``symbol_place``.
 
 Formen sind als Vektoren in einem eigenen Koordinatensystem (``VIEW``) beschrieben und
 werden in genau der Auflösung des Kartenbildes gerastert (mit Kantenglättung) – das
@@ -225,17 +225,13 @@ def get_profile(symbol_settings: dict | None) -> dict | None:
     return out
 
 
-def slot_box(profile: dict, fx: float, fy: float, card_w_mm: float, card_h_mm: float) -> tuple:
-    """Fester Platz des Symbols als Bildanteile (x0, y0, x1, y1) – auf allen Karten gleich.
+# Im Reiter "Layout" pro Projekt wählbar (vorerst nur diese beiden; "goblin" = Klassisch · Goblinkopf)
+SELECTABLE = {"none": "Nichts", "goblin": "Goblin"}
 
-    ``fx``/``fy``: Bleed-Anteile, ``card_*_mm``: Kartenmaße, beides in derselben Ausrichtung."""
-    mx = (1 - 2 * fx) / card_w_mm      # Bildanteil je mm
-    my = (1 - 2 * fy) / card_h_mm
-    h = float(profile["height_mm"])
-    w = h * aspect(profile["shape"])
-    x1 = 1 - fx - SLOT_RIGHT_MM * mx
-    y1 = 1 - fy - SLOT_BOTTOM_MM * my
-    return (x1 - w * mx, y1 - h * my, x1, y1)
+
+def project_symbol(key: str | None) -> dict | None:
+    """Symbol-Profil für ein Projekt (feste Standardhöhe) oder None für "Nichts"."""
+    return get_profile({"profile": key}) if key in PROFILES else None
 
 
 def aspect(shape: str) -> float:
@@ -289,7 +285,7 @@ def cache_key(profile: dict | None) -> list | None:
     if not profile:
         return None
     return [profile.get("shape"), round(float(profile.get("height_mm", 0)), 2), profile.get("gray"),
-            SLOT_RIGHT_MM, SLOT_BOTTOM_MM, SLOT_MARGIN_MM, SHAPE_VERSION, "fest"]
+            SLOT_RIGHT_MM, SLOT_BOTTOM_MM, SLOT_MARGIN_MM, SHAPE_VERSION, "platz3"]
 
 
 # ---------------------------------------------------------------------------
@@ -392,3 +388,23 @@ def _dashed_round_rect(d: ImageDraw.ImageDraw, box, r: int, color, width: int, d
             acc += step
             if acc >= dash:
                 on, acc = not on, 0.0
+
+
+# Mit diesem Profil wird je Karte geprüft, ob unten rechts Platz für das Symbol ist (Vorschau-Overlay)
+PLACEMENT_PROFILE = project_symbol("goblin")
+
+
+def overlay_png(profile_id: str, height_px: int = 96, gray: int | None = None) -> bytes:
+    """Symbol als transparentes PNG (ohne Rand) – für die Einblendung in der Vorschau.
+
+    ``gray``: Helligkeit (Standard: die des Profils; 0 = schwarz auf hellem Grund)."""
+    prof = PROFILES.get(profile_id)
+    if not prof or not prof.get("shape"):
+        raise KeyError(profile_id)
+    m = render_mask(prof["shape"], height_px)
+    g = int(prof.get("gray", 255)) if gray is None else int(gray)
+    im = Image.new("RGBA", m.size, (g, g, g, 0))
+    im.putalpha(m)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()

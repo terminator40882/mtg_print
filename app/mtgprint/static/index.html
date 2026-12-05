@@ -13,24 +13,14 @@
   <nav class="tabs">
     <button data-view="editor" class="active">Layout</button>
     <button data-view="library">Kartenbibliothek</button>
-    <button data-view="printer">Drucker</button>
-    <button data-view="calibration">Kalibrierung</button>
+    <button data-view="printer" id="tab-printer">Drucker<span class="tab-dot" hidden></span></button>
     <button data-view="settings">Einstellungen</button>
   </nav>
   <div class="switches">
-    <div class="seg" id="seg-mode" role="group" aria-label="Druckmodus" title="Druckmodus: bestimmt den Drucker">
-      <button data-mode="normal">Normal <small>Inkjet</small></button>
-      <button data-mode="foil">Folieren <small>Laser</small></button>
-    </div>
-    <div class="seg" id="seg-spacing" role="group" aria-label="Kartenabstand" title="Abstand zwischen den Karten (gilt für alle Projekte)">
-      <button data-spacing="seamless"></button>
-      <button data-spacing="max"></button>
-      <button data-spacing="narrow"></button>
-    </div>
-  </div>
-  <div class="status">
-    <span id="pill-calib" class="pill" title="Aktives Kalibrierprofil"></span>
-    <span id="pill-printer" class="pill" title="Druckerstatus"></span>
+    <label class="pp-nav" title="Aktives Druckprofil: Drucker, Abstand, Papier, Kalibrierung und Bildqualität">
+      <span>Druckprofil</span>
+      <select id="pp-select"></select>
+    </label>
   </div>
 </header>
 
@@ -58,9 +48,14 @@
         <button class="btn icon" data-action="undo" title="Rückgängig (Strg+Z)">↶</button>
         <button class="btn icon" data-action="redo" title="Wiederholen (Strg+Y)">↷</button>
         <span class="sep"></span>
-        <label class="chk"><input type="checkbox" id="toggle-cuts" checked> Schnittlinien</label>
-        <label class="chk"><input type="checkbox" id="toggle-bleed" checked> Bleed</label>
         <label class="zoom">Zoom <input type="range" id="zoom" min="0.6" max="2.2" step="0.1" value="1"></label>
+      </div>
+      <div id="sheet-find" class="sheet-find" hidden>
+        <input id="find-in" type="search" placeholder="Karte in den Bögen suchen…" autocomplete="off">
+        <span id="find-count" class="muted"></span>
+        <button class="btn small" data-find="-1" title="Vorheriger Treffer (Umschalt+Enter)">↑</button>
+        <button class="btn small" data-find="1" title="Nächster Treffer (Enter)">↓</button>
+        <button class="btn small" data-find="close" title="Schließen (Esc)">×</button>
       </div>
       <div id="pages" class="pages"></div>
     </div>
@@ -84,18 +79,15 @@
           <button class="btn" data-action="compact" title="Alle Lücken schließen">Lücken schließen</button>
           <button class="btn" data-action="remove-empty-pages">Leere Seiten entfernen</button>
           <button class="btn" data-action="sort-name">Nach Name sortieren</button>
-          <button class="btn" data-action="import-mpcfill">MPC-Fill XML importieren…</button>
+          <button class="btn" data-action="import-mpcfill" title="Oder die XML-Datei einfach ins Fenster ziehen">MPC-Fill XML importieren…</button>
           <button class="btn danger-ghost" data-action="clear-all">Alles leeren</button>
         </div>
       </details>
-      <details class="panel">
-        <summary>Layout dieses Projekts</summary>
-        <div id="project-layout"></div>
-        <button class="btn small" data-action="layout-as-default">Als Standard für neue Projekte</button>
+      <div class="panel" id="symbol-panel"></div>
+      <details class="kbd-help">
+        <summary>Tastatur</summary>
+        Strg+F = Karte in den Bögen suchen · Pfeile = Slot wählen · Entf = leeren · Strg+D = duplizieren · Strg+C/V = kopieren/einfügen · Strg+Z/Y = rückgängig/wiederholen · Alt+Ziehen = kopieren statt tauschen
       </details>
-      <div class="kbd-help">
-        <b>Tastatur:</b> Pfeile = Slot wählen · Entf = leeren · Strg+D = duplizieren · Strg+C/V = kopieren/einfügen · Strg+Z/Y = rückgängig/wiederholen · Alt+Ziehen = kopieren statt tauschen
-      </div>
     </aside>
   </section>
 
@@ -123,6 +115,7 @@
 
   <!-- ============================ DRUCKER ============================ -->
   <section id="view-printer" class="view scroll">
+    <div class="card-box pp-box" id="print-profile"></div>
     <div class="cols">
       <div class="col">
         <div class="card-box" id="printer-status"></div>
@@ -133,10 +126,7 @@
         <div class="card-box" id="printer-jobs"></div>
       </div>
     </div>
-  </section>
-
-  <!-- ============================ KALIBRIERUNG ============================ -->
-  <section id="view-calibration" class="view scroll">
+    <h2 class="section-title">Kalibrierung</h2>
     <div id="calibration" class="calib"></div>
   </section>
 
@@ -145,33 +135,22 @@
     <div class="cols">
       <div class="col">
         <div class="card-box">
-          <h2>Standard-Layout für neue Projekte</h2>
-          <div id="settings-layout"></div>
-          <button class="btn primary" data-action="settings-save-layout">Speichern</button>
-        </div>
-      </div>
-      <div class="col">
-        <div class="card-box">
           <h2>Standard beim Hochladen</h2>
           <div id="settings-upload"></div>
           <button class="btn primary" data-action="settings-save-upload">Speichern</button>
         </div>
-        <div class="card-box">
-          <h2>Symbol unten rechts</h2>
-          <p class="hint">Ein kleines schwarz-weißes Symbol unten rechts im schwarzen Rand – auf <b>allen Karten an derselben
-            Stelle</b> (Vorschau, PDF, Druck). Wasserzeichen dort werden vorher geschwärzt. Es kommt nur auf freien schwarzen
-            Rand: Ragt die Stärke/Widerstand-Box hinein, steht dort Schrift oder ist der Rand nicht schwarz, entfällt es.</p>
-          <div id="settings-symbol"></div>
-          <button class="btn primary" data-action="settings-save-symbol">Auf alle Karten anwenden</button>
-        </div>
-        <div class="card-box">
-          <h2>Konfiguration exportieren</h2>
-          <p class="hint">Gibt die komplette Konfiguration aus der Oberfläche als JSON aus (Layout-Standard, Upload-Standard,
-            Druckoptionen und Kalibrierprofile beider Drucker, Druckmodus, Abstand, Ansicht). Diesen Text an Claude geben,
-            um ihn als Standard (<code>app/mtgprint/defaults.json</code>) zu hinterlegen.</p>
+      </div>
+      <div class="col">
+        <details class="card-box fold">
+          <summary><h2>Konfiguration exportieren</h2></summary>
+          <p class="hint">Komplette Konfiguration als JSON (Upload, Druckprofile, Druckoptionen und
+            Kalibrierprofile) – z.B. um sie als Standard in <code>app/mtgprint/defaults.json</code> zu hinterlegen.</p>
           <button class="btn primary" data-action="config-export">Konfiguration anzeigen…</button>
-        </div>
-        <div class="card-box" id="settings-info"></div>
+        </details>
+        <details class="card-box fold">
+          <summary><h2>System</h2></summary>
+          <div id="settings-info"></div>
+        </details>
       </div>
     </div>
   </section>
