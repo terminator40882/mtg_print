@@ -96,7 +96,7 @@ def test_text_on_the_slot_is_never_painted_over(tmp_path):
     ImageDraw.Draw(im).rectangle(text, fill=(220, 220, 220))
     out = imaging.prepare(_save(im, tmp_path / "c.png"), {"bleed_mode": "mpc", "watermark": "off"}, symbol=GOBLIN)
     assert out.symbol and not out.badge
-    assert not _overlap(_px(out.symbol, out.image.size), text)
+    assert _hgap(_px(out.symbol, out.image.size), text) >= _half_width_px(out) - 1   # ≥ halbe Symbolbreite
     assert np.asarray(out.image.convert("L"))[1062:1068, 705:740].min() > 200
 
 
@@ -147,22 +147,39 @@ def test_symbol_moves_away_from_power_toughness_box(tmp_path):
         assert abs(btm - symbols.SLOT_BOTTOM_MM) < 0.1                     # gleiche Höhe
         assert (abs(r - symbols.SLOT_RIGHT_MM) > 0.5) is moved
         assert not _overlap(_px(out.symbol, out.image.size), pt)
+        if moved:
+            assert _hgap(_px(out.symbol, out.image.size), pt) >= _half_width_px(out) - 1
         assert np.asarray(out.image)[pt[1] + 5:pt[3] - 2, pt[0] + 2:pt[2] - 2].min() > 150  # Box unverändert
 
 
-def test_shift_takes_the_shorter_way_and_stays_out_of_the_corner(tmp_path):
-    """Kleines Hindernis links im Platz: nach rechts (kürzer) – aber nie in die runde Ecke."""
+def _hgap(sym, el):
+    """Waagerechter Abstand (px) zwischen Symbol-Box und Element-Box."""
+    return max(el[0] - sym[2], sym[0] - el[2])
+
+
+def _half_width_px(out):
+    x0, _, x1, _ = _px(out.symbol, out.image.size)
+    return (x1 - x0) / 2
+
+
+@pytest.mark.parametrize("obstacle,right", [((-6, -2), True), ((-2, 3), False)])
+def test_shift_takes_the_shorter_way_and_stays_out_of_the_corner(tmp_path, obstacle, right):
+    """Hindernis links am Platz: Symbol rückt zur Seite, auf der der Mindestabstand (halbe
+    Symbolbreite) mit der kürzeren Strecke erreicht wird – nie in die runde Ecke.
+    Ragt das Hindernis in den Platz, reicht der Raum bis zur Ecke nicht: dann nach links."""
     ref = imaging.prepare(_save(_card(), tmp_path / "r.png"), {"bleed_mode": "mpc"}, symbol=GOBLIN)
     rx0, _, rx1, _ = _px(ref.symbol, ref.image.size)
     im = _card()
-    ImageDraw.Draw(im).rectangle((round(rx0) - 2, 1050, round(rx0) + 3, 1075), fill=(230, 230, 230))
+    el = (round(rx0) + obstacle[0], 1050, round(rx0) + obstacle[1], 1075)
+    ImageDraw.Draw(im).rectangle(el, fill=(230, 230, 230))
     out = imaging.prepare(_save(im, tmp_path / "c.png"), {"bleed_mode": "mpc"}, symbol=GOBLIN)
     x0, _, x1, _ = _px(out.symbol, out.image.size)
-    assert x0 > rx0 and not out.badge
+    assert (x0 > rx0) is right and not out.badge
+    assert _hgap((x0, 0, x1, 0), el) >= _half_width_px(out) - 1
     r, btm, _, _ = _mm_box(out)
     # rechte untere Ecke samt Rand liegt innerhalb der Kartenkontur (Radius 3 mm)
     m = symbols.SLOT_MARGIN_MM
-    assert np.hypot(3 - (r - m), 3 - (btm - m)) <= 3 + 1e-6
+    assert r - m >= 3 or np.hypot(3 - (r - m), 3 - (btm - m)) <= 3 + 1e-6
 
 
 def test_split_symbol_on_vertical_edge(tmp_path):
@@ -183,6 +200,43 @@ def test_split_symbol_on_vertical_edge(tmp_path):
     # an der Trennlinie keine Zwischentöne zwischen den beiden Symbolfarben: links nur Schwarz/Hell,
     # rechts nur Weiß/Schwarz (plus Kantenglättung zum jeweiligen Hintergrund)
     assert ((left < 40) | (left > 200)).mean() > 0.8 and ((right < 40) | (right > 200)).mean() > 0.8
+
+
+def test_edge_near_a_shifted_symbol_keeps_half_width_away(tmp_path):
+    """Muss das Symbol ausweichen, zählt auch eine Farbkante als Element: sie liegt danach
+    mindestens eine halbe Symbolbreite entfernt (oder teilt das Symbol)."""
+    im = _card()
+    pt = (640, 990, 760, 1070)                      # P/T-Box zwingt nach links
+    ImageDraw.Draw(im).rectangle(pt, fill=(220, 210, 190))
+    ImageDraw.Draw(im).rectangle((560, FRAME_BOTTOM + 1, 600, H), fill=(255, 255, 255))   # weißes Feld links
+    out = imaging.prepare(_save(im, tmp_path / "c.png"), {"bleed_mode": "mpc", "watermark": "off"}, symbol=GOBLIN)
+    box = _px(out.symbol, out.image.size)
+    half = _half_width_px(out)
+    assert not out.badge
+    for el in (pt, (560, FRAME_BOTTOM + 1, 600, H)):
+        assert _hgap(box, el) >= half - 1 or out.symbol_ink["split"] is not None
+
+
+def test_ellipse_has_equal_distance_to_the_outermost_points():
+    """Ohrspitzen und Kinn liegen gleich weit von der Ellipse entfernt (= BADGE_PAD_MM), der Rest weiter."""
+    import math
+    from mtgprint import symbol_place as sp
+    h = GOBLIN["height_mm"]
+    cx, cy, a, b = sp._badge_ellipse("goblin", round(sp.BADGE_PAD_MM / h, 5))
+    t = np.linspace(0, 2 * math.pi, 20000)
+    ell = np.stack([cx + a * np.cos(t), cy + b * np.sin(t)], 1)
+
+    def dist(p):
+        return np.hypot(*(ell - p).T).min() * h
+    vw, vh = symbols.SHAPES["goblin"]["view"]
+    tips = [(2 / vh, 6 / vh), ((vw - 2) / vh, 6 / vh), (vw / 2 / vh, 110 / vh)]   # Ohren, Kinn
+    d = [dist(np.array(p)) for p in tips]
+    assert max(d) - min(d) < 0.03 and abs(np.mean(d) - sp.BADGE_PAD_MM) < 0.03
+    m = np.asarray(symbols.render_mask("goblin", 120)) > 127
+    ys, xs = np.nonzero(m)
+    pts = np.stack([(xs + 0.5) / 120, (ys + 0.5) / 120], 1)[::5]
+    assert (((pts[:, 0] - cx) / a) ** 2 + ((pts[:, 1] - cy) / b) ** 2).max() < 1
+    assert min(dist(p) for p in pts[::3]) > sp.BADGE_PAD_MM - 0.03
 
 
 def test_slanted_edge_is_not_split(tmp_path):

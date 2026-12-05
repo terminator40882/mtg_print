@@ -285,7 +285,7 @@ def cache_key(profile: dict | None) -> list | None:
     if not profile:
         return None
     return [profile.get("shape"), round(float(profile.get("height_mm", 0)), 2), profile.get("gray"),
-            SLOT_RIGHT_MM, SLOT_BOTTOM_MM, SLOT_MARGIN_MM, SHAPE_VERSION, "platz2"]
+            SLOT_RIGHT_MM, SLOT_BOTTOM_MM, SLOT_MARGIN_MM, SHAPE_VERSION, "platz3"]
 
 
 # ---------------------------------------------------------------------------

@@ -204,8 +204,8 @@ entscheiden):
 |---|---|
 | **Gleichmäßig** – schwarz, weiß, farbig oder ein feines Muster (Punkte, Raster, Schraffur; z.B. White-Border-Printings, Old-School-Karten schwarz auf weiß) | eine Farbe mit maximalem Kontrast: **hellgrau-weiß** auf dunklem, **schwarz** auf hellem Grund |
 | **Senkrechte Farbkante über die ganze Höhe** (z.B. links schwarzer Rand, rechts weiß) | **zweigeteilt**: jede Hälfte hell bzw. schwarz passend zu ihrem Grund – nur diese zwei Farben, harte Trennung ohne Verlauf |
-| **Platz belegt** (Stärke/Widerstand-Box, Loyalitätszähler, Schrift) | rückt auf derselben Höhe **nach links oder rechts** – die kürzere Strecke; nie in die abgerundete Ecke, höchstens bis zur Kartenmitte |
-| **Unruhig** auf dem ganzen Streifen (Bild, Verlauf, zu viele Farben) | **weiß auf einer kleinen schwarzen Ellipse**, an der Stelle, an der es am wenigsten Kanten (Schrift, Rahmen) verdeckt |
+| **Platz belegt** (Stärke/Widerstand-Box, Loyalitätszähler, Schrift) | rückt auf derselben Höhe **nach links oder rechts** – die kürzere Strecke – und hält dann mindestens eine **halbe Symbolbreite Abstand** zu dem Element (auch zu einer Farbkante, die es nicht teilt); nie in die abgerundete Ecke, höchstens bis zur Kartenmitte |
+| **Unruhig** auf dem ganzen Streifen (Bild, Verlauf, zu viele Farben) | **weiß auf einer kleinen schwarzen Ellipse**, an der Stelle, an der es am wenigsten Kanten (Schrift, Rahmen) verdeckt. Die Ellipse ist die kleinste, die das Symbol umschließt, und hat zu den äußersten Punkten (beim Goblin Ohrspitzen und Kinn) überall denselben Abstand (0,25 mm) |
 
 - Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert, wenn das Projekt eins hat.
 - Weitere Motive (36 Goblin-Designs in 9 Stilen, Totenkopf, Drache, Flamme, Krone) liegen weiterhin

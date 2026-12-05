@@ -61,40 +61,113 @@ def ink_rgb(ink: str, profile: dict) -> tuple:
 # ---------------------------------------------------------------------------
 # Geometrie
 # ---------------------------------------------------------------------------
-@functools.lru_cache(maxsize=32)
-def _badge_scale(shape: str) -> float:
-    """Faktor, um den eine Ellipse mit dem Seitenverhältnis des Symbols größer sein muss als seine
-    Box, damit sie die ganze Form umschließt (z.B. die Ohrspitzen)."""
-    m = np.asarray(symbols.render_mask(shape, 112)) > 127
-    h, w = m.shape
+def _hull(pts: np.ndarray) -> np.ndarray:
+    """Konvexe Hülle (monotone chain) einer Punktwolke (N, 2)."""
+    p = np.unique(pts, axis=0)
+    if len(p) < 3:
+        return p
+
+    def half(seq):
+        out = []
+        for q in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (q[1] - out[-2][1])
+                                     - (out[-1][1] - out[-2][1]) * (q[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(tuple(q))
+        return out
+    lower, upper = half(p), half(p[::-1])
+    return np.array(lower[:-1] + upper[:-1])
+
+
+@functools.lru_cache(maxsize=64)
+def _badge_ellipse(shape: str, pad_rel: float) -> tuple:
+    """Ellipse (cx, cy, a, b) in Symbolhöhen, relativ zur linken oberen Ecke der Symbol-Box.
+
+    Kleinste achsparallele Ellipse, die die Form samt ``pad_rel`` Abstand umschließt. Für jedes
+    Achsverhältnis wird der Mittelpunkt so gewählt, dass sie oben (Ohrspitzen) und unten (Kinn)
+    anliegt – die äußersten Punkte haben dann alle genau den Abstand ``pad_rel``."""
+    m = np.asarray(symbols.render_mask(shape, 240)) > 127
+    H, W = m.shape
     ys, xs = np.nonzero(m)
     if not len(xs):
-        return 1.0
-    dx = (xs + 0.5 - w / 2) / (w / 2)
-    dy = (ys + 0.5 - h / 2) / (h / 2)
-    return float(np.sqrt(dx * dx + dy * dy).max())
+        w = W / H
+        return (w / 2, 0.5, w / 2 + pad_rel, 0.5 + pad_rel)
+    # Pixel-Ecken der äußersten Pixel je Zeile, davon nur die konvexe Hülle (bestimmt allein die
+    # umschließende Ellipse)
+    rows = np.nonzero(m.any(axis=1))[0]
+    left = m[rows].argmax(axis=1)
+    right = W - 1 - m[rows, ::-1].argmax(axis=1)
+    ex = np.concatenate([left, left, right + 1, right + 1])
+    ey = np.concatenate([rows, rows + 1, rows, rows + 1])
+    corners = np.stack([ex, ey], 1)
+    hull = _hull(corners) / H
+    t = np.linspace(0, 2 * math.pi, 48, endpoint=False)
+    px = (hull[:, 0, None] + pad_rel * np.cos(t)).ravel()
+    py = (hull[:, 1, None] + pad_rel * np.sin(t)).ravel()
+    cx = (xs.min() + xs.max() + 1) / 2 / H        # Mitte (symmetrische Formen)
+    dx2 = (px - cx) ** 2
+
+    def b_for(r: float, cy: float) -> float:
+        return float(np.sqrt((dx2 / (r * r) + (py - cy) ** 2).max()))
+
+    def golden(f, lo, hi, n=36):
+        g = (math.sqrt(5) - 1) / 2
+        a, b = lo, hi
+        c, d = b - g * (b - a), a + g * (b - a)
+        fc, fd = f(c), f(d)
+        for _ in range(n):
+            if fc < fd:
+                b, d, fd = d, c, fc
+                c = b - g * (b - a)
+                fc = f(c)
+            else:
+                a, c, fc = c, d, fd
+                d = a + g * (b - a)
+                fd = f(d)
+        return (a + b) / 2
+
+    y_lo, y_hi = float(py.min()), float(py.max())
+
+    def best_cy(r: float) -> float:          # b(cy) ist konvex: Minimum = oben und unten anliegend
+        return golden(lambda cy: b_for(r, cy), y_lo, y_hi)
+
+    def area(r: float) -> float:
+        return r * b_for(r, best_cy(r)) ** 2
+
+    rs = np.linspace(0.5, 4.0, 15)
+    i = int(np.argmin([area(r) for r in rs]))
+    r = golden(area, rs[max(0, i - 1)], rs[min(len(rs) - 1, i + 1)], 30)
+    cy = best_cy(r)
+    b = b_for(r, cy)
+    return (float(cx), float(cy), float(r * b), float(b))
 
 
 @dataclass
 class _Geom:
     w: float
     h: float
-    x1: float       # rechte Kante am festen Platz
+    x1: float        # rechte Kante am festen Platz
     y0: float
     y1: float
-    a: float        # Halbachsen der Ellipse
+    ex: float        # Ellipse: Mittelpunkt relativ zur linken oberen Ecke der Symbol-Box (mm)
+    ey: float
+    a: float         # Halbachsen der Ellipse
     b: float
-    badge_cy: float  # Mitte der Ellipse (hält Abstand zur unteren Kante)
+    badge_y0: float  # Oberkante des Symbols mit Ellipse (sie hält Abstand zur unteren Kante)
+
+    @property
+    def badge_cy(self) -> float:
+        return self.badge_y0 + self.ey
 
 
 def _geom(profile: dict, cw: float, ch: float) -> _Geom:
     h = float(profile["height_mm"])
     w = h * symbols.aspect(profile["shape"])
     y1 = ch - symbols.SLOT_BOTTOM_MM
-    s = _badge_scale(profile["shape"])
-    a, b = s * w / 2 + BADGE_PAD_MM, s * h / 2 + BADGE_PAD_MM
-    cy = y1 - h / 2
-    return _Geom(w, h, cw - symbols.SLOT_RIGHT_MM, y1 - h, y1, a, b, min(cy, ch - BADGE_BOTTOM_MM - b))
+    ex, ey, a, b = (v * h for v in _badge_ellipse(profile["shape"], round(BADGE_PAD_MM / h, 5)))
+    y0 = y1 - h
+    return _Geom(w, h, cw - symbols.SLOT_RIGHT_MM, y0, y1, ex, ey, a, b,
+                 min(y0, ch - BADGE_BOTTOM_MM - b - ey))
 
 
 def strip_rect(profile: dict, cw: float, ch: float) -> tuple:
@@ -194,22 +267,28 @@ def place(strip: np.ndarray, rect: tuple, cw: float, ch: float, profile: dict) -
     n = int(cw / STEP_MM)
     dxs = sorted((round(i * STEP_MM, 2) for i in range(-n, n + 1)), key=lambda d: (abs(d), d < 0))
 
-    # 1.–3. ein- oder zweifarbig, möglichst nah am festen Platz
+    # 1.–3. ein- oder zweifarbig, möglichst nah am festen Platz. Ausgewichen (dx ≠ 0) hält das Symbol
+    # auf seiner Höhe mindestens eine halbe Symbolbreite Abstand zu dem Element, dem es ausweicht.
     r0, r1 = row(g.y0 - m), row(g.y1 + m)
     for dx in dxs:
         x0, x1 = g.x1 + dx - g.w, g.x1 + dx
         if x0 - m < cw / 2 or not all(_inside(x, y, cw, ch) for x in (x0 - m, x1 + m) for y in (g.y0 - m, g.y1 + m)):
             continue
-        c0, c1 = col(x0 - m), col(x1 + m)
+        gap = m if dx == 0 else max(m, g.w / 2)
+        c0, c1 = col(max(x0 - gap, cw / 2 - CTX_MM)), col(min(x1 + gap, cw))
         res = _analyse(a[r0:r1, c0:c1], k, profile)
         if not res:
             continue
         il, ir, edge = res
         split = None
-        if il != ir:
+        if edge is not None:
             ex = sx0 + (c0 + edge) / kx
             split = (ex - x0) / (x1 - x0)
-            if split <= 0.02:
+            if dx != 0 and not 0.02 < split < 0.98:
+                continue   # Kante im Abstandsbereich = Rand eines Elements: weiterrücken
+            if il == ir:
+                split = None
+            elif split <= 0.02:
                 il, split = ir, None
             elif split >= 0.98:
                 ir, split = il, None
@@ -223,7 +302,8 @@ def place(strip: np.ndarray, rect: tuple, cw: float, ch: float, profile: dict) -
     t = np.linspace(0, 2 * math.pi, 48, endpoint=False)
     best = None
     for dx in dxs:
-        cx = g.x1 + dx - g.w / 2
+        bx0 = g.x1 + dx - g.w                 # linke Kante des Symbols
+        cx = bx0 + g.ex
         if cx - g.a < cw / 2:
             continue
         if not all(_inside(cx + g.a * math.cos(v), cy + g.b * math.sin(v), cw, ch, BADGE_INSET_MM) for v in t):
@@ -238,9 +318,10 @@ def place(strip: np.ndarray, rect: tuple, cw: float, ch: float, profile: dict) -
             continue
         cost = float(grad[q0:q1, c0:c1][inside].mean()) + DIST_COST * abs(dx)
         if best is None or cost < best[0] - 1e-9:
-            best = (cost, cx)
+            best = (cost, bx0)
     if best is None:
         return None
-    cx = best[1]
-    return Placement((cx - g.w / 2, cy - g.h / 2, cx + g.w / 2, cy + g.h / 2), ("light", "light"), None,
+    bx0 = best[1]
+    cx, y0 = bx0 + g.ex, g.badge_y0
+    return Placement((bx0, y0, bx0 + g.w, y0 + g.h), ("light", "light"), None,
                      (cx - g.a, cy - g.b, cx + g.a, cy + g.b))
