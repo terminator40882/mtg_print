@@ -21,7 +21,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage, symbol_place, symbols
+from . import __version__, calibration, config, imaging, jobs, mpcfill, pdfgen, printer, storage, symbol_place, symbols
 from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -792,6 +792,110 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
     project = storage.save_project(project)
     return {"placed": len(ids), "missing": sorted(set(missing)), "downloaded": downloaded,
             "project": _project_out(project)}
+
+
+@app.post("/api/mpcfill/import")
+def mpcfill_import_start(file: UploadFile = File(...), bleed_mode: str = Form("mpc")):
+    """MPC-Fill-XML: alle Vorderseiten laden (Bibliothek oder Google Drive) und in ein neues
+    Projekt setzen – im Hintergrund, Fortschritt über ``GET /api/jobs/{id}``."""
+    order = mpcfill.parse_order(file.file.read())
+    seq = mpcfill.front_sequence(order)
+    if not seq:
+        raise ValueError("Die MPC-Fill-Bestellung enthält keine Vorderseiten.")
+    name = re.sub(r"\.xml$", "", Path(file.filename or "").name, flags=re.I).strip() or "MPC-Fill-Bestellung"
+    unique = list({e["id"] or f"#{i}": e for i, e in enumerate(order["fronts"])}.values())
+    jid = jobs.create("mpcfill", total=len(unique), name=name, downloaded=0, reused=0, failed=[])
+    if bleed_mode not in imaging.BLEED_MODES:
+        bleed_mode = "mpc"
+    threading.Thread(target=_mpc_import_job, args=(jid, name, seq, unique, bleed_mode),
+                     daemon=True, name=f"mpcfill-{jid}").start()
+    return {"job_id": jid, "total": len(unique), "name": name}
+
+
+def _mpc_label(e: dict) -> str:
+    """Anzeigename eines XML-Eintrags (ohne Dateiendung)."""
+    return Path(e["name"]).stem if e["name"] else (e["id"] or "?")
+
+
+def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bleed_mode: str) -> None:
+    try:
+        cards = storage.get_cards()
+        mapping = mpcfill.match_cards([e for e in unique if e["id"]], cards)
+        for e in unique:   # schon in der Bibliothek: nicht erneut laden
+            if mapping.get(e["id"]):
+                jobs.incr(jid, "reused")
+                jobs.incr(jid, "done")
+        opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True,
+                "watermark": _upload_default("watermark", "auto")}
+        by_hash = _by_phash(cards)
+        todo = [e for e in unique if not mapping.get(e["id"])]
+        new_cards: list[dict] = []
+
+        def fetch(e):
+            label = _mpc_label(e)
+            if jobs.cancelled(jid):
+                return e, None, None
+            jobs.update(jid, current=label)
+            try:
+                if not e["id"]:
+                    raise RuntimeError("keine Drive-ID in der XML")
+                with tempfile.TemporaryDirectory() as td:
+                    path = mpcfill.download_drive_image(e["id"], Path(td))
+                    data = path.read_bytes()
+                digest, ph, same = _find_existing(data, cards, by_hash)
+                if same:
+                    return e, same, None
+                card = _build_card(f"{label} ({e['id']}){path.suffix}", data, opts, digest, ph)
+                card["drive_id"] = e["id"]
+                return e, card["id"], card
+            except Exception as ex:  # noqa: BLE001 – Fehler je Karte melden, Rest weiter laden
+                log.warning("MPC-Fill: %s (%s) nicht geladen: %s", label, e["id"], ex)
+                jobs.append(jid, "failed", {"name": label, "error": str(ex)})
+                return e, None, None
+            finally:
+                jobs.incr(jid, "done")
+
+        with ThreadPoolExecutor(max_workers=4) as ex:  # Google Drive mag keine Massenanfragen
+            for e, cid, card in ex.map(fetch, todo):
+                if not cid:
+                    continue
+                if card:
+                    new_cards.append(card)
+                mapping[e["id"]] = cid
+                jobs.incr(jid, "downloaded")
+        final = _commit_cards(new=new_cards)   # geladene Bilder bleiben auch bei Abbruch erhalten
+        if jobs.cancelled(jid):
+            jobs.update(jid, state="cancelled", current="")
+            return
+        mapping = {k: final.get(v, v) if v else v for k, v in mapping.items()}
+        ids = [mapping.get(e["id"]) for e in seq]
+        missing = sorted({_mpc_label(e) for e, cid in zip(seq, ids) if not cid})
+        ids = [c for c in ids if c]
+        project = storage.create_project(name)
+        _place(project, ids)
+        project = storage.save_project(project)
+        j = jobs.get(jid) or {}
+        jobs.update(jid, state="done", current="", result={
+            "project_id": project["id"], "project_name": project["name"], "placed": len(ids),
+            "missing": missing, "downloaded": j.get("downloaded", 0), "reused": j.get("reused", 0)})
+    except Exception as ex:  # noqa: BLE001
+        log.exception("MPC-Fill-Import fehlgeschlagen")
+        jobs.update(jid, state="error", error=str(ex) or ex.__class__.__name__, current="")
+
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "Unbekannter Vorgang")
+    return j
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def job_cancel(jid: str):
+    if not jobs.cancel(jid):
+        raise HTTPException(404, "Unbekannter Vorgang")
+    return jobs.get(jid)
 
 
 @app.get("/api/exports/{name}")

@@ -14,6 +14,7 @@ const S = {
   projects: [], project: null, geo: null,
   sel: null,            // {p, s}
   clipboard: null,
+  busy: false,          // MPC-Fill-Import läuft (UI gesperrt)
   history: [], future: [],
   view: 'editor',
   filter: '',
@@ -62,12 +63,13 @@ async function guard(fn, okMsg) {
 }
 
 // ------------------------------------------------------------------ Modal
-function modal({ title, body, buttons = [], wide = false, onOpen }) {
+function modal({ title, body, buttons = [], wide = false, blocking = false, onOpen }) {
   return new Promise((resolve) => {
     const bg = document.createElement('div');
-    bg.className = 'modal-bg';
+    // blocking: nur über die eigenen Knöpfe bzw. close() schließbar (kein ×, Esc, Klick daneben)
+    bg.className = `modal-bg${blocking ? ' busy-modal' : ''}`;
     bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">
-      <header><h2>${esc(title)}</h2><button class="x" data-x>×</button></header>
+      <header><h2>${esc(title)}</h2>${blocking ? '' : '<button class="x" data-x>×</button>'}</header>
       <div class="body">${body}</div>
       <footer></footer></div>`;
     const footer = $('footer', bg);
@@ -87,10 +89,12 @@ function modal({ title, body, buttons = [], wide = false, onOpen }) {
       };
       footer.appendChild(btn);
     });
-    $('[data-x]', bg).onclick = () => close(null);
-    bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(null); });
+    if (!blocking) {
+      $('[data-x]', bg).onclick = () => close(null);
+      bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(null); });
+    }
     const onKey = (e) => {
-      if (e.key === 'Escape') close(null);
+      if (e.key === 'Escape' && !blocking) close(null);
       if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'file') {
         const primary = $('footer .primary', bg);
         if (primary) { e.preventDefault(); primary.click(); }
@@ -920,13 +924,14 @@ function handleDroppedFiles(files) {
     toast(`${other.length} Datei(en) ignoriert – nur Bilder, ZIP oder MPC-Fill-XML: ${names}${other.length > 3 ? ' …' : ''}`, 'bad', 7000);
   }
   if (dropHandler) return dropHandler(images, xml);
+  if (S.busy) return toast('Bitte warten, bis der laufende Import fertig ist');
   if ($('.modal-bg')) return toast('Bitte zuerst den offenen Dialog schließen');
   if (!images.length && !xml.length) {
     if (!other.length) toast('Keine Dateien erkannt – bitte Dateien (nicht Links oder Bilder aus dem Browser) ziehen', 'bad', 7000);
     return;
   }
   if (images.length) openUpload(images, xml[0] || null);
-  else openMpcImport(xml[0]);
+  else runMpcImport(xml[0]);
 }
 
 function openUpload(preFiles = null, preXml = null) {
@@ -959,7 +964,8 @@ function openUpload(preFiles = null, preXml = null) {
       const sync = () => {
         $('#up-count', bg).textContent = files.length ? `${files.length} Datei(en) bereit` : '';
         $('#up-xml', bg).innerHTML = xmlFile ? `<div class="alert info" style="margin-top:8px">MPC-Fill-XML <b>${esc(xmlFile.name)}</b> erkannt –
-          nach dem Hochladen werden Reihenfolge und Anzahl daraus ins Projekt übernommen.</div>` : '';
+          nach dem Hochladen werden alle Vorderseiten geladen (fehlende von Google Drive) und in ein neues Projekt
+          „${esc(xmlFile.name.replace(/\.xml$/i, ''))}“ gesetzt.</div>` : '';
         // Mit XML bestimmt die Bestellung die Platzierung -> "direkt einfügen" entfällt
         $('#up-place-row', bg).hidden = !!xmlFile;
         $('#up-qty-row', bg).hidden = !!xmlFile || !$('#up-place', bg).checked;
@@ -1006,7 +1012,7 @@ function openUpload(preFiles = null, preXml = null) {
           if (files.length) await uploadFiles(files, opts, $('#up-prog', bg));
           if (xmlFile) {
             const x = xmlFile;
-            setTimeout(() => openMpcImport(x, opts.bleed_mode), 0);  // nach dem Schließen dieses Dialogs
+            setTimeout(() => runMpcImport(x, opts.bleed_mode), 0);  // nach dem Schließen dieses Dialogs
           }
           return true;
         },
@@ -1078,52 +1084,102 @@ async function uploadFiles(files, opts, progEl) {
 }
 
 // ------------------------------------------------------------------ MPC-Fill-Import
-function openMpcImport(preFile = null, bleedMode = null) {
-  let xmlFile = preFile;
-  modal({
-    title: 'MPC-Fill-Bestellung importieren',
-    body: `<p class="hint">Die XML-Datei aus MPC-Fill enthält Reihenfolge und Anzahl jeder Karte. Bilder werden über ihre Drive-ID im Dateinamen oder über den Namen zugeordnet. Tipp: Bilder und XML einfach zusammen ins Fenster ziehen.</p>
-      <div class="form">
-        <label>XML-Datei</label><div><span id="mx-name"></span> <button class="btn small" id="mx-pick">Datei wählen…</button></div>
-        <input type="file" id="mx-file" accept=".xml,text/xml" hidden>
-        <label class="chk full"><input type="checkbox" id="mx-replace" checked> Projektinhalt ersetzen (sonst anhängen)</label>
-        <label class="chk full"><input type="checkbox" id="mx-dl"> Fehlende Bilder von Google Drive laden (benötigt Internet)</label>
-        <label class="chk full"><input type="checkbox" id="mx-backs"> Individuelle Rückseiten (doppelseitige Karten) als eigene Karten anhängen</label>
-      </div>`,
-    onOpen: (bg) => {
-      const show = () => { $('#mx-name', bg).innerHTML = xmlFile ? `<b>${esc(xmlFile.name)}</b>` : '<span class="muted">keine gewählt</span>'; };
-      show();
-      $('#mx-pick', bg).onclick = () => $('#mx-file', bg).click();
-      $('#mx-file', bg).onchange = (e) => { if (e.target.files[0]) xmlFile = e.target.files[0]; show(); };
-      dropHandler = (images, xml) => {
-        if (xml.length) { xmlFile = xml[0]; show(); }
-        if (images.length) toast('Bilder bitte über „Hochladen“ hinzufügen – hier nur die XML-Datei', 'bad');
-      };
-    },
-    buttons: [{ label: 'Abbrechen' }, {
-      label: 'Importieren', cls: 'primary', onClick: async (bg) => {
-        if (!xmlFile) { toast('Bitte XML-Datei wählen'); return false; }
-        await flushSave();
-        const fd = new FormData();
-        fd.append('file', xmlFile);
-        fd.append('replace', $('#mx-replace', bg).checked);
-        fd.append('download_missing', $('#mx-dl', bg).checked);
-        fd.append('include_backs', $('#mx-backs', bg).checked);
-        fd.append('bleed_mode', bleedMode || S.settings.upload_defaults.bleed_mode || 'mpc');
-        const r = await guard(() => api('POST', `/api/projects/${S.project.id}/import-mpcfill`, fd, true));
-        if (!r) return false;
-        await loadCards();
-        setProject(r.project);
-        S.history = []; S.future = [];
-        renderEditor();
-        toast(`${r.placed} Karten platziert${r.downloaded.length ? `, ${r.downloaded.length} heruntergeladen` : ''}`, 'ok');
-        if (r.missing.length) {
-          setTimeout(() => modal({ title: 'Nicht gefundene Karten', body: `<p>Diese Karten aus der XML konnten keinem Bild zugeordnet werden:</p><ul>${r.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul><p class="hint">Bilder hochladen und die XML erneut importieren – oder „Fehlende Bilder von Google Drive laden“ aktivieren.</p>`, buttons: [{ label: 'OK', cls: 'primary' }] }), 0);
-        }
-        return true;
+// XML (gezogen oder gewählt) -> alle Vorderseiten laden -> neues Projekt mit dem Dateinamen
+function openMpcImport(preFile = null) {
+  if (preFile instanceof File) return runMpcImport(preFile);
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.xml,text/xml';
+  inp.onchange = () => { if (inp.files[0]) runMpcImport(inp.files[0]); };
+  inp.click();
+  return undefined;
+}
+
+
+async function runMpcImport(xmlFile, bleedMode = null) {
+  if (S.busy) { toast('Es läuft bereits ein Import'); return; }
+  await flushSave();
+  const fd = new FormData();
+  fd.append('file', xmlFile);
+  fd.append('bleed_mode', bleedMode || 'mpc');
+  const start = await guard(() => api('POST', '/api/mpcfill/import', fd, true));
+  if (!start) return;
+  S.busy = true;
+  const leave = (e) => { e.preventDefault(); e.returnValue = ''; };
+  window.addEventListener('beforeunload', leave);
+  let closeBusy = null, timer = null, job = null;
+  const body = `
+    <p class="busy-file">Bestellung <b>${esc(xmlFile.name)}</b> → neues Projekt <b>„${esc(start.name)}“</b></p>
+    <div class="progress busy-prog"><div style="width:0%"></div></div>
+    <div class="busy-count"><b id="mi-done">0</b> / ${start.total} Karten</div>
+    <div class="busy-current muted" id="mi-cur">Wird gestartet …</div>
+    <div class="busy-stats">
+      <span>Geladen: <b id="mi-dl">0</b></span><span>Aus der Bibliothek: <b id="mi-re">0</b></span><span>Fehlgeschlagen: <b id="mi-fail">0</b></span>
+    </div>
+    <p class="hint">Es werden nur die Vorderseiten geladen (Google Drive, benötigt Internet). Bitte warten – das Fenster bleibt bis zum Ende gesperrt.</p>`;
+  const done = modal({
+    title: 'MPC-Fill-Bestellung wird geladen', body, blocking: true,
+    buttons: [{
+      label: 'Abbrechen', cls: 'danger-ghost', onClick: async () => {
+        if (!confirm('Import abbrechen? Bereits geladene Bilder bleiben in der Bibliothek, es wird kein Projekt angelegt.')) return false;
+        await guard(() => api('POST', `/api/jobs/${start.job_id}/cancel`));
+        $('#mi-cur').textContent = 'Wird abgebrochen …';
+        return false;   // Dialog schließt, sobald der Vorgang wirklich beendet ist
       },
     }],
-  }).then(() => { dropHandler = null; });
+    onOpen: (bg, close) => { closeBusy = close; },
+  });
+  const show = (j) => {
+    const pct = j.total ? (j.done / j.total) * 100 : 100;
+    $('.busy-prog > div').style.width = `${pct}%`;
+    $('#mi-done').textContent = j.done;
+    $('#mi-dl').textContent = j.downloaded || 0;
+    $('#mi-re').textContent = j.reused || 0;
+    $('#mi-fail').textContent = (j.failed || []).length;
+    if (j.current && !j.cancel) $('#mi-cur').textContent = j.current;
+  };
+  await new Promise((resolve) => {
+    const poll = async () => {
+      try {
+        job = await api('GET', `/api/jobs/${start.job_id}`);
+        show(job);
+        if (job.state !== 'running') return resolve();
+      } catch (e) {
+        console.warn('Fortschritt nicht abrufbar', e);
+      }
+      timer = setTimeout(poll, 500);
+    };
+    poll();
+  });
+  clearTimeout(timer);
+  window.removeEventListener('beforeunload', leave);
+  S.busy = false;
+  if (closeBusy) closeBusy(null);
+  await done;
+  await loadCards();
+  if (job.state === 'done') {
+    const r = job.result;
+    await loadProjects();
+    await openProject(r.project_id);
+    showView('editor');
+    toast(`${r.placed} Karten in Projekt „${r.project_name}“ – ${r.downloaded} geladen, ${r.reused} aus der Bibliothek`, 'ok', 7000);
+  } else if (job.state === 'cancelled') {
+    toast('Import abgebrochen – kein Projekt angelegt', '', 6000);
+  } else {
+    toast(`Import fehlgeschlagen: ${job.error}`, 'bad', 9000);
+  }
+  const failed = job.failed || [];
+  const missing = (job.result && job.result.missing) || [];
+  if (job.state === 'done' && (failed.length || missing.length)) {
+    const why = Object.fromEntries(failed.map((f) => [f.name, f.error]));
+    modal({
+      title: `${missing.length} Karte(n) fehlen im Projekt`,
+      body: `<p>Diese Vorderseiten konnten nicht geladen werden:</p>
+        <ul class="desc">${missing.map((m) => `<li><b>${esc(m)}</b>${why[m] ? ` – ${esc(why[m])}` : ''}</li>`).join('')}</ul>
+        <p class="hint">Bilder selbst hochladen (Name oder Drive-ID im Dateinamen) und die XML erneut ziehen – vorhandene Bilder werden dann übernommen.</p>`,
+      buttons: [{ label: 'OK', cls: 'primary' }],
+    });
+  }
 }
 
 // ------------------------------------------------------------------ PDF & Druck

@@ -154,3 +154,150 @@ def test_duplicate_file_name_kept_as_alias_for_mpc_import():
         assert not r.json()["added"]
         r = c.post(f"/api/projects/{pid}/import-mpcfill", files={"file": ("o.xml", xml, "text/xml")})
         assert r.json()["placed"] == 1 and not r.json()["missing"]
+
+
+# ---------------------------------------------------------------------------
+# MPC-Fill: alle Vorderseiten laden (Hintergrund-Vorgang mit Fortschritt, neues Projekt)
+# ---------------------------------------------------------------------------
+MPC_XML_DL = b"""<?xml version="1.0" encoding="UTF-8"?>
+<order><details><quantity>5</quantity></details>
+<fronts>
+ <card><id>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</id><slots>1,2</slots><name>Alpha.png</name></card>
+ <card><id>DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD</id><slots>3</slots><name>Delta.png</name></card>
+ <card><id>EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE</id><slots>4</slots><name>Kaputt.png</name></card>
+ <card><id>CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC</id><slots>0</slots><name>Gamma.png</name></card>
+</fronts>
+<backs><card><id>BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB</id><slots>1</slots><name>Back.png</name></card></backs>
+<cardback>ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ</cardback></order>"""
+
+COLORS = {"A": (200, 0, 0), "C": (0, 0, 200), "D": (0, 150, 0), "B": (90, 90, 90), "Z": (10, 10, 10)}
+
+
+def _fake_drive(calls, block=None):
+    def fake(drive_id, dest_dir, timeout=60):
+        calls.append(drive_id)
+        if block is not None:
+            block.wait(5)
+        if drive_id.startswith("E"):
+            raise RuntimeError("Google Drive lieferte kein Bild (Limit erreicht oder Datei privat?)")
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        p = dest_dir / f"{drive_id}.png"
+        p.write_bytes(_png(color=COLORS[drive_id[0]]))
+        return p
+    return fake
+
+
+def _wait_job(c, jid, timeout=20):
+    import time
+    end = time.time() + timeout
+    while time.time() < end:
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["state"] != "running":
+            return j
+        time.sleep(0.05)
+    raise AssertionError("Vorgang wurde nicht fertig")
+
+
+def test_mpcfill_import_job_loads_all_fronts_into_new_project(monkeypatch):
+    from mtgprint import mpcfill
+    calls = []
+    monkeypatch.setattr(mpcfill, "download_drive_image", _fake_drive(calls))
+    with TestClient(app) as c:
+        # Gamma liegt schon in der Bibliothek -> wird übernommen, nicht geladen
+        c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+               files=[("files", ("Gamma.png", _png(color=COLORS["C"]), "image/png"))])
+        before = {p["id"] for p in c.get("/api/projects").json()}
+        r = c.post("/api/mpcfill/import", files={"file": ("Meine Bestellung.xml", MPC_XML_DL, "text/xml")})
+        assert r.status_code == 200, r.text
+        assert r.json()["total"] == 4 and r.json()["name"] == "Meine Bestellung"
+        j = _wait_job(c, r.json()["job_id"])
+        assert j["state"] == "done", j
+        assert j["done"] == j["total"] == 4 and j["reused"] == 1 and j["downloaded"] == 2
+        assert [f["name"] for f in j["failed"]] == ["Kaputt"] and "kein Bild" in j["failed"][0]["error"]
+        assert sorted(calls) == ["A" * 33, "D" * 33, "E" * 33]      # keine Rückseiten, kein Cardback, Gamma nicht
+        res = j["result"]
+        assert res["project_id"] not in before and res["project_name"] == "Meine Bestellung"
+        assert res["placed"] == 4 and res["missing"] == ["Kaputt"]
+        p = c.get(f"/api/projects/{res['project_id']}").json()
+        cards = {x["id"]: x for x in c.get("/api/cards").json()}
+        names = [cards[i]["name"] for i in p["pages"][0] if i]
+        assert [n.split(" (")[0] for n in names] == ["Gamma", "Alpha", "Alpha", "Delta"]   # Slot-Reihenfolge
+        assert cards[p["pages"][0][1]]["drive_id"] == "A" * 33
+        # zweiter Import derselben Bestellung: alles aus der Bibliothek
+        calls.clear()
+        j = _wait_job(c, c.post("/api/mpcfill/import", files={"file": ("x.xml", MPC_XML_DL, "text/xml")}).json()["job_id"])
+        assert calls == ["E" * 33] and j["reused"] == 3
+
+
+def test_mpcfill_import_job_cancel_creates_no_project(monkeypatch):
+    import threading
+    from mtgprint import mpcfill
+    calls, gate = [], threading.Event()
+    monkeypatch.setattr(mpcfill, "download_drive_image", _fake_drive(calls, gate))
+    with TestClient(app) as c:
+        before = len(c.get("/api/projects").json())
+        jid = c.post("/api/mpcfill/import", files={"file": ("o.xml", MPC_XML_DL, "text/xml")}).json()["job_id"]
+        assert c.post(f"/api/jobs/{jid}/cancel").json()["cancel"] is True
+        gate.set()
+        j = _wait_job(c, jid)
+        assert j["state"] == "cancelled" and j["result"] is None
+        assert len(c.get("/api/projects").json()) == before
+        assert c.get("/api/jobs/gibtsnicht").status_code == 404
+
+
+def test_mpcfill_import_job_rejects_bad_xml():
+    with TestClient(app) as c:
+        r = c.post("/api/mpcfill/import", files={"file": ("x.xml", b"<order><broken>", "text/xml")})
+        assert r.status_code == 400 and "XML" in r.json()["detail"]
+        r = c.post("/api/mpcfill/import", files={"file": ("x.xml", b"<order><fronts/></order>", "text/xml")})
+        assert r.status_code == 400 and "Vorderseiten" in r.json()["detail"]
+
+
+class _Resp:
+    def __init__(self, ctype, data, disp=""):
+        self.headers = {"Content-Type": ctype, "Content-Disposition": disp}
+        self._data = data
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_drive_download_follows_confirm_page(monkeypatch, tmp_path):
+    from mtgprint import mpcfill
+    monkeypatch.setattr(mpcfill, "DRIVE_RETRY_WAIT", 0)
+    urls = []
+    page = (b'<form action="https://drive.usercontent.google.com/download"><input type="hidden" name="confirm" value="t">'
+            b'<input type="hidden" name="uuid" value="abc-123"></form>')
+
+    def fake_open(req, timeout=60):
+        urls.append(req.full_url)
+        if "uuid=" in req.full_url:
+            return _Resp("image/png", _png(), 'attachment; filename="Sol Ring.PNG"')
+        return _Resp("text/html; charset=utf-8", page)
+    monkeypatch.setattr(mpcfill.urllib.request, "urlopen", fake_open)
+    p = mpcfill.download_drive_image("A" * 33, tmp_path)
+    assert p.suffix == ".png" and p.read_bytes()[:4] == b"\x89PNG"
+    assert len(urls) == 2 and "uuid=abc-123" in urls[1] and "confirm=t" in urls[1]
+
+
+def test_drive_download_reports_non_image(monkeypatch, tmp_path):
+    import pytest
+    from mtgprint import mpcfill
+    monkeypatch.setattr(mpcfill, "DRIVE_RETRY_WAIT", 0)
+    urls = []
+
+    def fake_open(req, timeout=60):
+        urls.append(req.full_url)
+        return _Resp("text/html", b"<html>Quota exceeded</html>")
+    monkeypatch.setattr(mpcfill.urllib.request, "urlopen", fake_open)
+    with pytest.raises(RuntimeError, match="kein Bild"):
+        mpcfill.download_drive_image("A" * 33, tmp_path)
+    assert len(urls) == 2 * mpcfill.DRIVE_TRIES          # beide Adressen, je mit Wiederholung
+    with pytest.raises(ValueError):
+        mpcfill.download_drive_image("../etc", tmp_path)

@@ -217,11 +217,24 @@ entscheiden):
 
 **Deck drucken (MPC-Fill):** Bilder (Dateien, Ordner oder ZIP) einfach ins Browserfenster
 ziehen → „MPC-Fill“ gewählt lassen → „Direkt ins Projekt einfügen“ → **Drucken**.
-Die MPC-Fill-**XML** einfach mit ins Fenster ziehen (oder allein, bzw. *Schnell-Aktionen →
-MPC-Fill XML importieren*): Erst werden die Bilder hochgeladen, dann übernimmt der Import
-Reihenfolge und Anzahl aus der Bestellung. Bilder werden über die Drive-ID im Dateinamen bzw.
-den Namen zugeordnet; fehlende Bilder können auf Wunsch direkt von Google Drive geladen werden.
 Dateien, die weder Bild, ZIP noch XML sind, werden mit einem Hinweis übersprungen.
+
+**MPC-Fill-Bestellung laden (XML):** Die MPC-Fill-**XML** allein ins Fenster ziehen (oder
+*Schnell-Aktionen → MPC-Fill XML importieren…* und die Datei wählen) – das genügt:
+
+- Ein Fortschrittsfenster sperrt die Oberfläche, bis alles fertig ist (Karten x / y, aktueller
+  Kartenname, Zähler für geladen / aus der Bibliothek / fehlgeschlagen; *Abbrechen* möglich).
+- Geladen werden **nur die Vorderseiten** – Rückseiten und Cardback nicht.
+- Bilder, die schon in der Bibliothek liegen (Drive-ID oder Name im Dateinamen), werden
+  übernommen; alle anderen lädt der Server von Google Drive (4 gleichzeitig, mit Wiederholung).
+- Danach entsteht ein **neues Projekt** mit dem Namen der XML-Datei (ohne „.xml“), die Karten in
+  Reihenfolge und Anzahl der Bestellung. Es wird gleich geöffnet.
+- Karten, die nicht geladen werden konnten, werden mit Grund aufgelistet.
+- Bei *Abbrechen* entsteht kein Projekt; schon geladene Bilder bleiben in der Bibliothek.
+- Voraussetzung: Der Server hat Internetzugang zu Google Drive.
+
+Werden Bilder und XML zusammen gezogen, werden erst die Bilder hochgeladen und danach wie oben
+die Vorderseiten in ein neues Projekt gesetzt (die hochgeladenen Bilder werden dabei übernommen).
 
 **Jede Karte nur einmal:** Ein Bild, das schon in der Bibliothek liegt, wird nicht noch einmal
 gespeichert – auch wenn die Datei anders heißt oder andere Metadaten hat, solange die Pixel
