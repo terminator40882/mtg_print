@@ -29,7 +29,7 @@ log = logging.getLogger("mtgprint")
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_ZIP_BYTES = 4 * 1024 ** 3
-DETECT_V = 7  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
+DETECT_V = 8  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
 UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners", "watermark")
 _upload_lock = threading.Lock()
 
@@ -197,7 +197,8 @@ def _refresh_card(card: dict) -> dict:
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
     thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
-                watermark_box=thumb["watermark_box"], symbol_box=thumb["symbol_box"],
+                watermark_box=thumb["watermark_box"], watermark_parts=thumb["watermark_parts"],
+                symbol_box=thumb["symbol_box"],
                 symbol_ink=thumb["symbol_ink"], symbol_badge=thumb["symbol_badge"],
                 symbol_key=_symbol_key(symbol))
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1

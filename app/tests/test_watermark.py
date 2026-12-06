@@ -4,7 +4,7 @@ import io
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from mtgprint import imaging
 
@@ -197,3 +197,130 @@ def test_only_on_black_background(tmp_path, bg):
     out = imaging.prepare(p, {"bleed_mode": "mpc"})
     assert out.watermark is None
     assert _region(out.image, WATERMARK).max() > 200
+
+
+# --- Zusätze im Sammlerinfo-Block unten links ("WillieTanner Proxy • NOT FOR SALE") ---
+FONT = ImageFont.load_default(size=19)   # eingebaute skalierbare Schrift (Pillow ≥ 10.1)
+LINE1, LINE2, LINE3 = 1020, 1042, 1064
+
+
+def _block_card(top, second, third=None):
+    """Karte mit Sammlerinfos aus echter Schrift. ``top``: [(Text, Abstand davor, fett)] – "•" wird
+    als Kreis gezeichnet (die eingebaute Schrift hat keinen Mittelpunkt). Liefert Bild und die
+    Boxen der Abschnitte der oberen Zeile."""
+    im = _card(watermark=False)
+    d = ImageDraw.Draw(im)
+    d.rectangle((COLLECTOR[0], COLLECTOR[1] - 6, COLLECTOR[2] + 260, H - B), fill=(0, 0, 0))
+    x, boxes = COLLECTOR[0], []
+    for text, gap, bold in top:
+        x += gap
+        if text == "•":
+            box = (x, LINE1 + 9, x + 5, LINE1 + 14)
+            d.ellipse(box, fill=(235, 235, 235))
+        else:
+            sw = 1 if bold else 0       # fett: dickere Striche
+            box = d.textbbox((x, LINE1), text, font=FONT, stroke_width=sw)
+            d.text((x, LINE1), text, font=FONT, fill=(235, 235, 235), stroke_width=sw, stroke_fill=(235, 235, 235))
+        boxes.append(box)
+        x = box[2]
+    d.text((COLLECTOR[0], LINE2), second, font=FONT, fill=(235, 235, 235))
+    if third:
+        d.text((COLLECTOR[0], LINE3), third, font=FONT, fill=(235, 235, 235))
+    return im, boxes
+
+
+def _line(n):
+    return (COLLECTOR[0], (LINE1, LINE2, LINE3)[n] + 3, COLLECTOR[2] + 240, (LINE1, LINE2, LINE3)[n] + 21)
+
+
+def _run(tmp_path, im, name="c.png"):
+    return imaging.prepare(_save(im, tmp_path / name), {"bleed_mode": "mpc"})
+
+
+def test_left_block_extra_after_bullet_is_removed(tmp_path):
+    im, (left, dot, extra) = _block_card([("WillieTanner Proxy", 0, False), ("•", 6, False),
+                                          ("NOT FOR SALE", 6, True)], "> COSMIN PODAR")
+    out = _run(tmp_path, im)
+    assert out.watermark is not None
+    assert _region(out.image, dot).max() < 30 and _region(out.image, extra).max() < 30
+    assert _region(out.image, left).max() > 200            # "WillieTanner Proxy" bleibt
+    assert _region(out.image, _line(1)).max() > 200        # Künstlerzeile bleibt
+
+
+def test_left_block_extra_after_bar_is_removed(tmp_path):
+    im, (num, proxy, bar, extra) = _block_card([("M 0696", 0, False), ("PROXY", 50, False), ("|", 8, False),
+                                                ("Not for Sale", 8, False)], "CMM • EN > DONATO GIANCOLA")
+    out = _run(tmp_path, im)
+    assert _region(out.image, bar).max() < 30 and _region(out.image, extra).max() < 30
+    assert _region(out.image, num).max() > 200 and _region(out.image, proxy).max() > 200
+
+
+def test_left_block_style_change_without_separator_is_removed(tmp_path):
+    """„2021 Custom Proxy NOT FOR SALE“: der fette Teil ist der Zusatz."""
+    im, (left, extra) = _block_card([("2021 Custom Proxy", 0, False), ("NOT FOR SALE", 10, True)],
+                                    "C21 • EN > JESPER EJSING")
+    out = _run(tmp_path, im)
+    assert _region(out.image, extra).max() < 30
+    assert _region(out.image, left).max() > 200 and _region(out.image, _line(1)).max() > 200
+
+
+def test_left_block_third_line_is_removed(tmp_path):
+    im, boxes = _block_card([("2021", 0, False), ("PROXY", 60, False)], "EDH * EN  > MATT BURDETTE", "NOT FOR SALE")
+    out = _run(tmp_path, im)
+    assert _region(out.image, _line(2)).max() < 30
+    assert all(_region(out.image, b).max() > 200 for b in boxes)    # obere Zeile samt "PROXY" bleibt
+    assert _region(out.image, _line(1)).max() > 200
+
+
+@pytest.mark.parametrize("top,second", [
+    ([("2021", 0, False), ("PROXY", 60, False)], "EDH * EN  > MATT BURDETTE"),     # Proxyshop-Spalte
+    ([("R 2467", 0, False), ("SLIVER'S PROXY", 8, True)], "SLD * EN > CHRIS SEAMAN"),  # Apostroph ist kein "•"
+    ([("2021 Custom Proxy", 0, False), ("Only", 10, False)], "C21 • EN > JESPER EJSING"),  # gleiche Schrift
+    ([("MTG Proxy - Not for resale", 0, False), ("•", 6, False), ("EN > UNKNOWN", 6, False)], ""),  # einzeilig
+])
+def test_left_block_without_extras_stays(tmp_path, top, second):
+    im, boxes = _block_card(top, second)
+    out = _run(tmp_path, im)
+    assert out.watermark is None
+    assert all(_region(out.image, b).max() > 200 for b in boxes)
+
+
+def test_creator_logo_off_center_is_removed_colored_stays(tmp_path):
+    """Ersteller-Logo (z.B. Kreis mit Initialen) etwas rechts der Mitte: weg; ein farbiges Symbol bleibt."""
+    logo = (LOGO[0] + 45, LOGO[1], LOGO[2] + 45, LOGO[3])
+    for color, removed in (((240, 240, 240), True), ((60, 140, 230), False)):
+        im = _card(watermark=False)
+        ImageDraw.Draw(im).ellipse(logo, outline=color, width=3)
+        out = _run(tmp_path, im, f"{removed}.png")
+        assert bool(_region(out.image, logo).max() < 10) is removed
+        assert _region(out.image, COLLECTOR).max() > 200
+
+
+def test_dark_painting_reaching_into_border_is_left_alone(tmp_path):
+    """Fast schwarzes Gemälde bis in den Rand: helle Flecken unter dem Text = kein leerer Rand."""
+    a = np.asarray(_card()).copy()
+    rng = np.random.default_rng(1)
+    y0, y1, x0, x1 = 1045, 1086, 480, 790
+    blobs = np.kron(rng.random(((y1 - y0) // 6 + 1, (x1 - x0) // 6 + 1)) < 0.3, np.ones((6, 6), bool))
+    a[y0:y1, x0:x1][blobs[:y1 - y0, :x1 - x0]] = (110, 85, 60)
+    out = _run(tmp_path, Image.fromarray(a))
+    assert out.watermark is None
+    assert _region(out.image, WATERMARK).max() > 200
+
+
+def test_marked_parts_leave_kept_collector_info_out(tmp_path):
+    """Zum Anzeigen je Fund eine Box: Zusatz links und Wasserzeichen rechts getrennt."""
+    im, (left, dot, extra) = _block_card([("WillieTanner Proxy", 0, False), ("•", 6, False),
+                                          ("NOT FOR SALE", 6, True)], "> COSMIN PODAR")
+    d = ImageDraw.Draw(im)
+    for i in range(0, WATERMARK[2] - WATERMARK[0], 8):
+        d.rectangle((WATERMARK[0] + i, WATERMARK[1], WATERMARK[0] + i + 3, WATERMARK[3]), fill=(220, 220, 220))
+    out = _run(tmp_path, im)
+    parts = sorted(out.watermark_parts)
+    assert len(parts) == 2
+    (ax0, ay0, ax1, ay1), (bx0, _, bx1, _) = [(p[0] * W, p[1] * H, p[2] * W, p[3] * H) for p in parts]
+    assert ax0 <= dot[0] and ax1 >= extra[2] - 2 and ax0 > left[2] - 4      # nur der Zusatz …
+    assert ay1 < LINE2 + 6                                                   # … ohne Künstlerzeile
+    assert bx0 <= WATERMARK[0] and bx1 >= WATERMARK[2]
+    thumb = imaging.make_thumbnail(_save(im, tmp_path / "t.png"), {"bleed_mode": "mpc"}, tmp_path / "t.jpg")
+    assert len(thumb["watermark_parts"]) == 2

@@ -153,7 +153,8 @@ oder die Auflösung unter 300 DPI liegt.
 
 Viele MPC-Fill-Bilder mit schwarzem Rand tragen unten rechts im Rand ein Wasserzeichen
 („mpcautofill.com“, „Playtest Card — Not For Sale“, „Not For Sale!“) oder ein Logo des
-Erstellers (z.B. JohnPrime, Mitte unten). Die App erkennt das automatisch und **schwärzt**
+Erstellers (z.B. JohnPrime, Mitte unten), dazu Zusätze wie „• NOT FOR SALE“ in den Sammlerinfos
+unten links. Die App erkennt das automatisch und **schwärzt**
 diese Fläche mit der Randfarbe – für Vorschau, PDF und Druck.
 
 Es wird **nur das Wasserzeichen selbst** übermalt (Schrift/Logo samt schmalem Saum der
@@ -164,11 +165,37 @@ Kantenglättung), nie eine ganze Fläche – und nur, wenn es eindeutig ist:
   dunklem Bild, das bis in den Rand reicht, bleibt die Karte unverändert.
 - Alles, was mit dem Rahmen verbunden ist und in den Rand ragt, bleibt: **Stärke/Widerstand-Box**,
   Loyalitäts-Schild, Holo-Stempel, Rahmenschatten.
-- Als Wasserzeichen gilt nur **graue/weiße Schrift in einer Zeile** (oder ein kleines Logo genau
-  in der Mitte). Farbige Symbole (z.B. P/T-Icons), höhere Elemente (Set-Symbol, Loyalitäts-Schild)
-  und die Sammlerinfos links (Set, Nummer, Sprache, Künstler) bleiben stehen.
+- Als Wasserzeichen gilt nur **graue/weiße Schrift in einer Zeile** oder ein kleines
+  **Ersteller-Logo** rechts der Sammlerinfos (z.B. Kreis mit Initialen, Teufel). Farbige Symbole
+  (z.B. P/T-Icons) und höhere Elemente (Set-Symbol, Loyalitäts-Schild) bleiben stehen.
+- Unter dem Fund muss leerer Rand liegen; ein fast schwarzes Gemälde, das bis in den Rand reicht,
+  bleibt unverändert.
 
-Geprüft an über 400 MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Planeswalker, Spontanzauber …).
+### Zusätze in den Sammlerinfos unten links
+
+Im Block mit Set, Nummer und Künstler werden nur **Zusätze** entfernt:
+
+- der hintere Teil der oberen Zeile nach einem Trenner, samt Trenner – z.B.
+  „WillieTanner Proxy **• NOT FOR SALE**“, „Torch-Proxy **• CASUAL ONLY**“, „PROXY **| Not for Sale**“,
+  „2026 U 40K **Not For Sale**“ (große Lücke) oder „2021 Custom Proxy **NOT FOR SALE**“ (Wechsel
+  zu deutlich fetterer Schrift);
+- eine eigene **dritte Zeile** unter Set und Künstler, z.B. „NOT FOR SALE“.
+
+Es bleibt:
+
+- der vordere Teil der oberen Zeile („WillieTanner Proxy“);
+- die Künstlerzeile;
+- in Proxyshop-Vorlagen die Spalte oben rechts im Block (Seltenheit, „PROXY“, Erstellername wie
+  „Esax's Proxy“), die über dem Künstler beginnt;
+- einzeilige Blöcke („MTG Proxy - Not for resale • EN ✑ …“), damit kein Loch mitten in der Zeile
+  entsteht;
+- alles, was nicht auf einfarbig schwarzem Rand steht.
+
+Die App liest keine Schrift, sie entscheidet nach Lage und Form. Steht im Zusatz-Platz einer solchen
+Vorlage etwas anderes, z.B. ein fettes „Proxy“, wird es ebenfalls entfernt. Umgekehrt bleibt ein
+„Not for sale“, das genau in der Proxyshop-Spalte steht (dort, wo sonst „PROXY“ steht).
+
+Geprüft an mehreren hundert MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Planeswalker, Spontanzauber …).
 
 - Pro Karte umschaltbar (Doppelklick → *Wasserzeichen*: „Automatisch erkennen und schwärzen“ /
   „Nicht verändern“); dort ist die geschwärzte Fläche rot markiert.

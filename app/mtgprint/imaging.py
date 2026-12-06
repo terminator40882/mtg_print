@@ -78,6 +78,7 @@ class Prepared:
     symbol: tuple | None = None     # eingesetztes Symbol (Bildanteile x0, y0, x1, y1)
     symbol_ink: dict | None = None  # Farben des Symbols (symbol_place.Placement.ink_info)
     badge: tuple | None = None      # schwarze Ellipse unter dem Symbol (Bildanteile) oder None
+    watermark_parts: list | None = None  # Teilflächen von ``watermark`` (je Fund eine Box, zum Anzeigen)
 
     @property
     def card_px(self) -> tuple[float, float]:
@@ -298,7 +299,7 @@ WM_MAX_BG_DEV = 0.02     # max. Anteil Hintergrund-Pixel, die nicht Randfarbe si
 WM_BG_TOL = 8            # … wobei "Randfarbe" = höchstens so weit (je Kanal) von ihr entfernt
 WM_TEXT_H = 0.021        # Schrift: höchstens eine Zeile (Anteil der Kartenhöhe) …
 WM_MIN_W = 0.015         # … und nicht nur ein Punkt (Anteil der Kartenbreite)
-WM_LOGO_H, WM_LOGO_W = 0.05, 0.08  # Logo genau mittig (z.B. JohnPrime): max. Größe
+WM_LOGO_H, WM_LOGO_W = 0.05, 0.10  # Ersteller-Logo rechts der Sammlerinfos (JohnPrime, Kreis, Teufel): max. Größe
 
 
 def _grow(seed: np.ndarray, mask: np.ndarray, max_iter: int = 2000) -> np.ndarray:
@@ -329,6 +330,204 @@ def _dilate(m: np.ndarray, n: int) -> np.ndarray:
     return m
 
 
+# Zusätze im Sammlerinfo-Block unten links (z.B. "WillieTanner Proxy • NOT FOR SALE"): Analyse in
+# doppelter Auflösung (ein "•" ist bei 500 px nur ~3 px groß). Maße relativ zur Versalhöhe.
+WM_BELOW_W = 0.1         # Fenster unter einem Fund: je Seite so viel Breite dazu …
+WM_BELOW_DEV = 0.1       # … darin höchstens dieser Anteil heller Pixel
+WM_SIDE_DARK = 0.85      # Anteil dunkler Pixel am Seitenrand (Bild darf oberhalb des Textrahmens bis an den Rand reichen)
+LB_SCALE = 2
+LB_MIN_LINE = 0.35       # flachere Stücke (Punkte, Unterlängen) gehören zur Nachbarzeile
+LB_MAX_LINE = 0.035      # höher (Anteil der Kartenhöhe) = keine Textzeile
+LB_WORD_GAP = 0.33       # Lücke ab der ein neues Wort beginnt (Buchstabenabstand ≤ ~0,2)
+LB_BIG_GAP = 1.3         # Lücke ab der ein neuer Abschnitt beginnt
+LB_STYLE_GAP = 0.45      # Schriftwechsel zählt nur bei einer Lücke über dem Wortabstand …
+LB_STYLE_THICK = 1.4     # … und deutlich anderer Strichstärke (Schrifthöhe allein zählt nicht:
+                         # Proxyshop setzt den Erstellernamen oft in Kapitälchen direkt neben die Nummer)
+LB_SPLIT = 0.08          # Zeilenprofil darunter = Lücke zwischen zwei sich berührenden Zeilen
+LB_ALIGN = 1.0           # nach großer Lücke bündig über einem Wort der 2. Zeile = Proxyshop-Spalte (bleibt)
+
+
+def _runs(idx: np.ndarray, gap: float) -> list[tuple[int, int]]:
+    """Aufeinanderfolgende Indizes zu (Anfang, Ende) zusammenfassen; Lücken < gap überbrücken."""
+    out: list[tuple[int, int]] = []
+    if not len(idx):
+        return out
+    s = p = int(idx[0])
+    for i in idx[1:]:
+        i = int(i)
+        if i - p > gap:
+            out.append((s, p + 1))
+            s = i
+        p = i
+    out.append((s, p + 1))
+    return out
+
+
+def _block(b: np.ndarray, c0: int, c1: int, n: int = 1) -> dict:
+    """Maße eines Spaltenbereichs einer Textzeile (Maske ``b``)."""
+    sub = b[:, c0:c1]
+    ys = np.flatnonzero(sub.any(axis=1))
+    # Strichstärke: mittlere Länge der hellen Läufe waagrecht + senkrecht (fett ≈ 1,5× normal)
+    def run_len(m: np.ndarray) -> float:
+        runs = int((np.diff(m.astype(np.int8), axis=1) == 1).sum() + m[:, 0].sum())
+        return m.sum() / max(1, runs)
+    return {"x0": c0, "x1": c1, "y0": int(ys[0]), "y1": int(ys[-1]) + 1, "n": n,
+            "thick": run_len(sub) + run_len(sub.T), "sep": None}
+
+
+def _words(b: np.ndarray, gap: float, dot=None) -> list[dict]:
+    """Wörter einer Textzeile (Maske ``b``): Spaltenblöcke, getrennt durch Lücken > gap.
+    ``dot(piece) -> bool``: solche Einzelzeichen (Mittelpunkt „•“) trennen immer, auch eng gesetzt."""
+    out: list[dict] = []
+    cur: list[tuple[int, int]] = []
+
+    def close():
+        if cur:
+            out.append(_block(b, cur[0][0], cur[-1][1], len(cur)))
+            cur.clear()
+    for c0, c1 in _runs(np.flatnonzero(b.any(axis=0)), 1):
+        if dot is not None and dot(_block(b, c0, c1)):
+            close()
+            w = _block(b, c0, c1)
+            w["sep"] = "dot"
+            out.append(w)
+            continue
+        if cur and c0 - cur[-1][1] + 1 > gap:
+            close()
+        cur.append((c0, c1))
+    close()
+    return out
+
+
+def _is_dot(w: dict, cap: float, base: float) -> bool:
+    """Mittelpunkt „•“: klein, etwa quadratisch, mittig über der Grundlinie (ein „.“ sitzt darauf,
+    ein Apostroph „'“ hängt oben an der Versalhöhe)."""
+    ww, hh = w["x1"] - w["x0"], w["y1"] - w["y0"]
+    mid = (w["y0"] + w["y1"]) / 2
+    return (0.2 * cap <= ww <= 0.55 * cap and 0.2 * cap <= hh <= 0.55 * cap and ww <= 1.6 * hh
+            and hh <= 1.6 * ww and w["y1"] <= base - 0.08 * cap and base - 0.65 * cap <= mid <= base - 0.2 * cap)
+
+
+def _sep_kind(w: dict, cap: float, base: float) -> str | None:
+    """Trennzeichen zwischen Wörtern: Punkt "•", Strich "|" oder Gedankenstrich "-"/"–"."""
+    if w["n"] != 1:
+        return None
+    ww, hh = w["x1"] - w["x0"], w["y1"] - w["y0"]
+    mid = (w["y0"] + w["y1"]) / 2
+    centered = base - 0.8 * cap <= mid <= base - 0.2 * cap
+    if _is_dot(w, cap, base):
+        return "dot"
+    if ww <= 0.22 * cap and hh >= 0.85 * cap and w["y1"] >= base + 0.1 * cap:
+        return "bar"            # "|" reicht unter die Grundlinie – ein "l" oder "I" nicht
+    if hh <= 0.25 * cap and 0.3 * cap <= ww <= 1.5 * cap and centered:
+        return "dash"
+    return None
+
+
+def _split_line(prof: np.ndarray, r0: int, r1: int) -> list[list[int]]:
+    """Zeilen trennen, die sich nur über Unter-/Oberlängen oder Akzente berühren ("Proxy" über "LOÏC"):
+    an einer fast leeren Pixelzeile, wenn darüber und darunter je eine halbe Zeilenhöhe Text steht."""
+    p = prof[r0:r1]
+    h = r1 - r0
+    lo, hi = round(0.3 * h), round(0.7 * h)
+    if hi - lo < 2 or p.max() == 0:
+        return [[r0, r1]]
+    i = lo + int(np.argmin(p[lo:hi]))
+    if p[i] > LB_SPLIT * p.max() or min(i, h - i - 1) < 6:
+        return [[r0, r1]]
+    return _split_line(prof, r0, r0 + i) + _split_line(prof, r0 + i + 1, r1)
+
+
+def _left_block_extras(im: Image.Image, H: int, W: int, top: int, y1: int, x0: int,
+                       left_end: int, keep: np.ndarray, ch: int) -> np.ndarray | None:
+    """Maske (Analyse-Raster, Zeilen top..y1, Spalten x0..x0+left_end) der Zusätze im linken Block:
+    hinterer Teil der oberen Zeile nach einem Trenner (außer der Proxyshop-Spalte) und eine
+    dritte Zeile. None, wenn nichts zu entfernen ist."""
+    s = LB_SCALE
+    cols = x0 + left_end
+    if y1 - top < 3 or left_end < 4:
+        return None
+    sx, sy = im.width / W, im.height / H
+    strip = im.convert("L").crop((0, round(top * sy), round(cols * sx), round(y1 * sy)))
+    g = np.asarray(strip.resize((cols * s, (y1 - top) * s), Image.Resampling.BILINEAR)).astype(np.int16)
+    k = np.repeat(np.repeat(keep[top:y1, :cols], s, axis=0), s, axis=1)
+    b = (g > WM_BRIGHT) & ~k
+    b[:, :x0 * s] = False
+    # Textzeilen per Zeilenprojektion; flache Stücke der nächsten Zeile zuschlagen
+    lines = []
+    for r in _runs(np.flatnonzero(b.any(axis=1)), 1):
+        lines += _split_line(b.sum(axis=1), *r)
+    if not lines:
+        return None
+    hmax = max(r[1] - r[0] for r in lines)
+    for r in [r for r in lines if r[1] - r[0] < LB_MIN_LINE * hmax]:
+        lines.remove(r)
+        if lines:
+            near = min(lines, key=lambda q: min(abs(q[0] - r[1]), abs(r[0] - q[1])))
+            near[0], near[1] = min(near[0], r[0]), max(near[1], r[1])
+    lines.sort()
+    if len(lines) < 2 or any(r[1] - r[0] > LB_MAX_LINE * ch * s for r in lines):
+        return None
+    out = np.zeros_like(b)
+    # obere Zeile: Wörter, Trenner, Abschnitte
+    l0, l1 = lines[0]
+    top_b = b[l0:l1]
+    words = _words(top_b, 0)
+    base = float(np.median([w["y1"] for w in words]))      # Grundlinie (Unterlängen sind seltener)
+    # Versalhöhe: Oberkante der höchsten Zeichen (Großbuchstaben, Oberlängen), nicht der x-Höhe
+    cap = max(2.0, base - float(np.percentile([w["y0"] for w in words], 10)))
+    words = _words(top_b, LB_WORD_GAP * cap, dot=lambda p: _is_dot(p, cap, base))
+    for w in words:
+        w["sep"] = w["sep"] or _sep_kind(w, cap, base)
+    second = _words(b[lines[1][0]:lines[1][1]], LB_WORD_GAP * cap)
+    starts = [w["x0"] for w in second[1:]]
+
+    def aligned(x: int) -> bool:
+        return any(abs(x - st) <= LB_ALIGN * cap for st in starts)
+
+    cut = None              # Spalte, ab der die obere Zeile entfernt wird
+    sep_x = None            # Beginn der Trenner vor dem aktuellen Wort
+    seen_sep = False
+    prev = None
+    n_seg = 0               # Wörter im aktuellen Abschnitt
+    for i, w in enumerate(words):
+        if w["sep"]:
+            sep_x = w["x0"] if sep_x is None else sep_x
+            seen_sep = True
+            continue
+        if prev is not None:
+            gap = w["x0"] - prev["x1"]
+            wide = sep_x is None and gap >= LB_BIG_GAP * cap
+            new_seg = sep_x is not None or wide
+            rest = sum(1 for q in words[i:] if not q["sep"])
+            # Schriftwechsel ohne Trenner („2021 Custom Proxy NOT FOR SALE“): nur zwischen ganzen
+            # Wortgruppen – nicht zwischen Seltenheit und Nummer („U 2662“) und nicht hinter
+            # Seltenheit + Nummer, wo die Proxyshop-Spalte in anderer Schrift beginnt („C 0129 Esax's Proxy“)
+            if not new_seg and not seen_sep and n_seg >= 3 and rest >= 2 and gap >= LB_STYLE_GAP * cap:
+                ta, tb = sorted((prev["thick"], w["thick"]))
+                new_seg = tb >= LB_STYLE_THICK * ta
+            if new_seg:
+                seen_sep = True
+                n_seg = 0
+                # Proxyshop-Spalte: nur nach großer Lücke (nach "•", "|" oder Schriftwechsel nie)
+                if not (wide and aligned(w["x0"])):
+                    cut = sep_x if sep_x is not None else w["x0"]
+                    break
+        prev = w
+        n_seg += 1
+        sep_x = None
+    if cut is not None:
+        out[l0:l1, cut:] = top_b[:, cut:]
+    if len(lines) >= 3:     # eigene dritte Zeile (z.B. "NOT FOR SALE" unter dem Künstler)
+        r0, r1 = lines[-1]
+        out[r0:r1] = b[r0:r1]
+    if not out.any():
+        return None
+    h, w_ = out.shape[0] // s, out.shape[1] // s
+    small = out[:h * s, :w_ * s].reshape(h, s, w_, s).any(axis=(1, 3))
+    return small[:, x0:x0 + left_end]
+
+
 def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     """Sucht Schrift/Logos im unteren schwarzen Rand rechts der Sammlerinfos.
 
@@ -343,6 +542,8 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     Widerstandskraft-Box, Loyalitäts-Schild, Holo-Stempel, Schatten), ist geschützt.
     Die übrigen hellen Pixel im Band werden zu Blöcken zusammengefasst; der Block am
     linken Rand (Set, Nummer, Künstler) bleibt, alles rechts davon gilt als Wasserzeichen.
+    In diesem Block werden nur Zusätze entfernt (``_left_block_extras``): der hintere Teil der
+    oberen Zeile nach einem Trenner („• NOT FOR SALE“) und eine eigene dritte Zeile.
     """
     small = im.convert("RGB")
     if small.width != WM_ANALYSIS_W:
@@ -372,7 +573,7 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     sw = max(2, round(0.02 * cw))
     rows = slice(max(y0, frame - round(0.12 * ch)), y1)
     sides = np.concatenate([a[rows, x0:x0 + sw].ravel(), a[rows, x1 - sw:x1].ravel()])
-    if (sides < WM_DARK).mean() < 0.9:
+    if (sides < WM_DARK).mean() < WM_SIDE_DARK:
         return None
     # Geschützt: alles, was vom Rahmen aus zusammenhängend in den Rand hineinreicht
     r0 = max(0, frame - round(0.05 * ch))
@@ -412,7 +613,7 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
 
     def is_watermark(r: tuple) -> bool:
         """Nur, was wie ein Wasserzeichen aussieht: graue/weiße Schrift in EINER Zeile oder
-        ein kleines Logo genau in der Mitte, auf einfarbigem Rand. Farbige Symbole
+        ein kleines Logo rechts der Sammlerinfos, auf einfarbigem Rand. Farbige Symbole
         (Stärke/Widerstand-Icons, Loyalität), höhere Elemente (Set-Symbol, Schilde) und
         alles auf Bild-Hintergrund bleibt."""
         if r[0] < left_end or (r[0] + r[1]) / 2 <= WM_MIN_X * cw:
@@ -429,23 +630,48 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
         other = ~_dilate(sub > WM_DARK, 2)
         if other.any() and (np.abs(sub[other] - bg) > 20).mean() > WM_MAX_BG_DEV:
             return False
+        # breiter darunter muss leerer Rand sein (nicht ein fast schwarzes Gemälde, das bis in den Rand reicht)
+        m = round(WM_BELOW_W * cw)
+        below = reg[yy[-1] + 3:, max(0, r[0] - m):r[1] + m]
+        if below.size and (below > WM_DARK).mean() > WM_BELOW_DEV:
+            return False
         text = h <= WM_TEXT_H and w >= WM_MIN_W
-        logo = abs((r[0] + r[1]) / 2 / cw - 0.5) <= 0.03 and h <= WM_LOGO_H and w <= WM_LOGO_W
+        logo = h <= WM_LOGO_H and w <= WM_LOGO_W    # Ersteller-Logo (z.B. Kreis mit Initialen, Teufel)
         return text or logo
 
     wm = [r for r in runs if is_watermark(r)]
-    if not wm:
+    extra = np.zeros_like(bright)
+    if left_end:
+        m = _left_block_extras(im, H, W, top, y1, x0, left_end, keep, ch)
+        if m is not None:
+            # nicht nur "hell": schmale Zeichen ("|", "•") sind im Analyse-Raster nur noch grau
+            extra[:, :left_end] = m & (reg[:, :left_end] > WM_DARK) & ~keep[top:y1, x0:x0 + left_end]
+            px_ = rgb[top:y1, x0:x1][extra].astype(np.int16)
+            # nur graue/weiße Schrift auf einfarbig schwarzem Rand (sonst bleibt der Block, wie er ist)
+            around = _dilate(extra, WM_HALO) & ~_dilate(reg > WM_DARK, 1)
+            near = rgb[top:y1, x0:x1][around].astype(np.int16)
+            if (not len(px_) or np.median(px_.max(axis=1) - px_.min(axis=1)) > WM_MAX_CHROMA
+                    or (len(near) and ((near.max(axis=1) > WM_BLACK).mean() > WM_MAX_BG_DEV
+                                       or (np.abs(near - np.array(color)).max(axis=1) > WM_BG_TOL).mean() > WM_MAX_BG_DEV))):
+                extra[:] = False
+    if not wm and not extra.any():
         return None
-    acc = np.zeros_like(bright)
+    acc = extra.copy()
     for r in wm:
         acc[:, r[0]:r[1]] = bright[:, r[0]:r[1]]
-    # alle übrigen hellen Pixel (Sammlerinfos, Symbole …) zusätzlich schützen
-    keep[top:y1, x0:x1] |= _dilate(bright & ~acc, WM_KEEP_MARGIN + 1)
-    bx0, bx1 = min(r[0] for r in wm), max(r[1] for r in wm)
+    # alle übrigen hellen Pixel (Sammlerinfos, Symbole …) zusätzlich schützen – im linken Block
+    # nur knapp, damit z.B. ein "•" direkt hinter einem bleibenden Wort ganz verschwindet
+    other = bright & ~acc
+    protect = _dilate(other, WM_KEEP_MARGIN + 1)
+    if left_end and extra.any():
+        protect[:, :left_end] = _dilate(other, 1)[:, :left_end]
+    keep[top:y1, x0:x1] |= protect
+    xs_acc = np.flatnonzero(acc.any(axis=0))
+    bx0, bx1 = int(xs_acc[0]), int(xs_acc[-1]) + 1
     ys = np.flatnonzero(acc.any(axis=1))
     px, py = 0.015 * cw, 0.008 * ch
     # Box auf ganze Analyse-Pixel, damit die Schutzmaske exakt dazu passt
-    X0 = math.floor(max(x0 + bx0 - px, x0 + left_end + 1 if left_end else 0))
+    X0 = math.floor(max(x0 + bx0 - px, x0 if extra.any() else (x0 + left_end + 1 if left_end else 0)))
     X1 = math.ceil(min(x1 - sw, x0 + bx1 + px))
     Y0 = math.floor(max(frame + 2, top + ys[0] - py))
     Y1 = math.ceil(min(y1 + round(fy * H), top + ys[-1] + 1 + py))
@@ -453,6 +679,7 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     paint = np.zeros((H, W), bool)
     paint[top:y1, x0:x1] = _dilate(acc, WM_HALO)
     paint &= ~keep
+    paint[top:y1, x0:x1] |= acc             # die Schrift selbst immer
     # Nur auf schwarzem Hintergrund: alles im Saum außer der Schrift selbst muss schwarz sein
     stroke = np.zeros((H, W), bool)
     stroke[top:y1, x0:x1] = _dilate(reg > WM_DARK, 1)
@@ -461,7 +688,16 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
         dev = np.abs(rgb[around].astype(np.int16) - np.array(color)).max(axis=1)
         if (rgb[around].max(axis=1) > WM_BLACK).mean() > WM_MAX_BG_DEV or (dev > WM_BG_TOL).mean() > WM_MAX_BG_DEV:
             return None  # Hintergrund nicht einfarbig schwarz (z.B. dunkles Bild, das bis in den Rand reicht)
-    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy()}
+    # Teilflächen zum Anzeigen (z.B. "• NOT FOR SALE" links und "mpcfill.com" rechts getrennt –
+    # die Gesamt-Box würde auch die bleibenden Sammlerinfos dazwischen überdecken)
+    parts = []
+    for c0, c1 in _runs(xs_acc, gap):
+        for r0, r1 in _runs(np.flatnonzero(acc[:, c0:c1].any(axis=1)), 2):
+            cs = np.flatnonzero(acc[r0:r1, c0:c1].any(axis=0))
+            parts.append((float(x0 + c0 + cs[0] - 1) / W, float(top + r0 - 1) / H,
+                          float(x0 + c0 + cs[-1] + 2) / W, float(top + r1 + 1) / H))
+    return {"box": (X0 / W, Y0 / H, X1 / W, Y1 / H), "color": color, "paint": paint[Y0:Y1, X0:X1].copy(),
+            "parts": parts}
 
 
 # Symbol unten rechts: Platz und Farben bestimmt symbol_place (auf einem Streifen in
@@ -597,7 +833,7 @@ def _find_in(im: Image.Image, fx: float, fy: float) -> dict | None:
 def _detect_jpeg(path: str, size: int, mtime: float, fx: float, fy: float) -> dict | None:
     with Image.open(path) as im:
         w, h = im.size
-        im.draft("RGB", (WM_ANALYSIS_W, round(WM_ANALYSIS_W * h / w)))  # verkleinert dekodieren
+        im.draft("RGB", (2 * WM_ANALYSIS_W, round(2 * WM_ANALYSIS_W * h / w)))  # verkleinert dekodieren (linker Block: doppelte Auflösung)
         return _find_in(ImageOps.exif_transpose(im), fx, fy)
 
 
@@ -695,9 +931,11 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
     im = _flatten(im, bool(card.get("fill_corners", True)))
 
     wm_box = sym_box = badge_box = sym_ink = None
+    wm_parts = []
     if wm:
         im = _blackout(im, wm, rotation)
         wm_box = _rotate_box(wm["box"], rotation)
+        wm_parts = [_rotate_box(b, rotation) for b in wm.get("parts") or [wm["box"]]]
     if symbol:
         # fester Platz unten rechts in Leserichtung der Karte (= Originalausrichtung des Bildes);
         # Kartenmaße je Achse nach dem Seitenverhältnis (quer liegende Karten: Breite = 88 mm)
@@ -730,10 +968,12 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         synthetic = True
         nw, nh = im.size
         # Boxen auf das vergrößerte Bild umrechnen
-        wm_box, sym_box, badge_box = ((None if b is None else ((b[0] * w + pad_x) / nw, (b[1] * h + pad_y) / nh,
-                                                                (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh))
-                                      for b in (wm_box, sym_box, badge_box))
-    return Prepared(im, fx, fy, synthetic, wm_box, sym_box, sym_ink, badge_box)
+        def grow(b):
+            return None if b is None else ((b[0] * w + pad_x) / nw, (b[1] * h + pad_y) / nh,
+                                           (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh)
+        wm_box, sym_box, badge_box = grow(wm_box), grow(sym_box), grow(badge_box)
+        wm_parts = [grow(b) for b in wm_parts]
+    return Prepared(im, fx, fy, synthetic, wm_box, sym_box, sym_ink, badge_box, wm_parts or None)
 
 
 def effective_dpi(w: int, h: int, card: dict) -> float:
@@ -761,6 +1001,7 @@ def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbo
     def r(b):
         return [round(v, 4) for v in b] if b else None
     return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": r(p.watermark),
+            "watermark_parts": [r(b) for b in p.watermark_parts] if p.watermark_parts else None,
             "symbol_box": r(p.symbol), "symbol_ink": p.symbol_ink, "symbol_badge": r(p.badge)}
 
 

@@ -837,8 +837,8 @@ function openCardDetail(id) {
       const fx = c.fx || 0, fy = c.fy || 0;
       cut.style.left = `${fx * 100}%`; cut.style.right = `${fx * 100}%`;
       cut.style.top = `${fy * 100}%`; cut.style.bottom = `${fy * 100}%`;
-      if (c.watermark_box) {
-        const [x0, y0, x1, y1] = c.watermark_box;
+      // je Fund eine Markierung (Zusatz links, Wasserzeichen rechts) – nicht die bleibenden Sammlerinfos dazwischen
+      for (const [x0, y0, x1, y1] of c.watermark_parts || (c.watermark_box ? [c.watermark_box] : [])) {
         const m = document.createElement('div');
         m.className = 'wm-box';
         Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
