@@ -211,6 +211,7 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .modal-bg.busy-modal { z-index: 150; background: rgba(15, 18, 30, .6); cursor: progress; }
 .busy-modal .modal { cursor: default; min-width: min(460px, 100%); }
 .busy-file { margin: 0 0 6px; }
+.busy-phase { font-weight: 600; margin: 10px 0 0; }
 .busy-prog { height: 12px; border-radius: 6px; }
 .busy-count { margin-top: 8px; font-size: 15px; }
 .busy-current { min-height: 1.4em; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -231,6 +232,10 @@ ul.desc { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .radio-list small { color: var(--muted); margin-left: auto; font-size: 11.5px; text-align: right; }
 .progress { height: 8px; background: #eceef3; border-radius: 4px; overflow: hidden; margin-top: 10px; }
 .progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+/* Server arbeitet, Dauer unbekannt: laufende Streifen */
+.progress.indeterminate div { background: repeating-linear-gradient(-45deg, var(--accent) 0 10px, color-mix(in srgb, var(--accent) 55%, #fff) 10px 20px);
+  background-size: 28px 28px; animation: prog-stripes .8s linear infinite; }
+@keyframes prog-stripes { from { background-position: 0 0; } to { background-position: 28px 0; } }
 .detail { display: flex; gap: 20px; flex-wrap: wrap; }
 .detail .preview { width: 300px; flex: none; position: relative; }
 .detail .preview img { width: 100%; display: block; }

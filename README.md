@@ -135,13 +135,13 @@ MPC-Fill-Bilder folgen der MakePlayingCards-Vorlage: 822 × 1122 px bei 300 DPI 
 (umgangssprachlich „1/8 Zoll“ = 0,125″ = 3,175 mm). Das wird pro Achse relativ zur
 Bildgröße berechnet, funktioniert also mit jeder Auflösung.
 
-Beim Hochladen wählbar (Standard: MPC):
+Beim Hochladen wählbar (Standard: **Automatisch**; MPC-Fill-Importe per XML nutzen immer MPC):
 
 | Option | Wann |
 |---|---|
-| MPC-Fill / MPC (0,12″) | Standard für MPC-Fill-Downloads |
+| MPC-Fill / MPC (0,12″) | MPC-Fill-Downloads (beim XML-Import automatisch) |
 | 1/8 Zoll (3,175 mm) | Vorlagen mit exakt 1/8″ |
-| Automatisch | Bleed wird aus dem Seitenverhältnis geschätzt |
+| Automatisch (Standard) | Bleed wird aus dem Seitenverhältnis geschätzt – erkennt auch Bilder ohne Padding |
 | Eigene Breite (mm) | beliebig |
 | Kein Padding | z.B. Scryfall-Bilder – die App erzeugt dann einen künstlichen Bleed (Randpixel verlängern oder spiegeln) und füllt transparente runde Ecken mit der Randfarbe |
 
@@ -219,12 +219,20 @@ entscheiden):
 ziehen → „MPC-Fill“ gewählt lassen → „Direkt ins Projekt einfügen“ → **Drucken**.
 Dateien, die weder Bild, ZIP noch XML sind, werden mit einem Hinweis übersprungen.
 
-**MPC-Fill-Bestellung laden (XML):** Die MPC-Fill-**XML** allein ins Fenster ziehen (oder
-*Schnell-Aktionen → MPC-Fill XML importieren…* und die Datei wählen) – das genügt:
+**MPC-Fill-Bestellung laden (XML):** Die MPC-Fill-**XML** ins Fenster ziehen – allein oder
+zusammen mit Bildern/ZIP (oder *Schnell-Aktionen → MPC-Fill XML importieren…* und die Dateien
+wählen) – das genügt:
 
-- Ein Fortschrittsfenster sperrt die Oberfläche, bis alles fertig ist (Karten x / y, aktueller
-  Kartenname, Zähler für geladen / aus der Bibliothek / fehlgeschlagen; *Abbrechen* möglich).
-- Geladen werden **nur die Vorderseiten** – Rückseiten und Cardback nicht.
+- Ein Fortschrittsfenster sperrt die Oberfläche, bis das neue Projekt offen ist. Es zeigt die
+  Phasen *Bilder werden hochgeladen* (nur mit mitgezogenen Bildern; Balken nach übertragenen
+  Bytes, gestreift solange der Server aufbereitet) → *Vorderseiten werden geladen* (Karten x / y,
+  je Karte „Lädt von Google Drive“ / „Bereitet auf“, Zähler geladen / aus der Bibliothek /
+  fehlgeschlagen) → *Projekt wird angelegt / geöffnet*.
+- *Abbrechen* geht in jeder Phase: Es entsteht kein Projekt, aber alle bis dahin geladenen
+  Bilder bleiben in der Bibliothek gespeichert (jedes Bild wird sofort gesichert; laufende
+  Downloads bzw. ein schon übertragenes Paket werden noch fertig gespeichert).
+- Geladen werden **nur die Vorderseiten** – Rückseiten und Cardback nicht – und immer im
+  **MPC-Fill-Format** (Padding „MPC“), auch Bilder aus der Bibliothek, die dazu gehören.
 - Bilder, die schon in der Bibliothek liegen (Drive-ID oder Name im Dateinamen), werden
   übernommen; alle anderen lädt der Server von Google Drive (4 gleichzeitig, mit Wiederholung).
 - Danach entsteht ein **neues Projekt** mit dem Namen der XML-Datei (ohne „.xml“), die Karten in
@@ -233,8 +241,12 @@ Dateien, die weder Bild, ZIP noch XML sind, werden mit einem Hinweis übersprung
 - Bei *Abbrechen* entsteht kein Projekt; schon geladene Bilder bleiben in der Bibliothek.
 - Voraussetzung: Der Server hat Internetzugang zu Google Drive.
 
-Werden Bilder und XML zusammen gezogen, werden erst die Bilder hochgeladen und danach wie oben
-die Vorderseiten in ein neues Projekt gesetzt (die hochgeladenen Bilder werden dabei übernommen).
+Werden Bilder und XML zusammen gezogen, werden erst die Bilder hochgeladen (ohne eigenen
+Upload-Dialog) und danach wie oben die Vorderseiten in ein neues Projekt gesetzt – die
+hochgeladenen Bilder werden dabei übernommen statt neu geladen.
+
+**Neueste Karten zuerst:** Die Kartenliste links im Layout und die Kartenbibliothek zeigen die
+zuletzt hinzugefügten Bilder oben links.
 
 **Jede Karte nur einmal:** Ein Bild, das schon in der Bibliothek liegt, wird nicht noch einmal
 gespeichert – auch wenn die Datei anders heißt oder andere Metadaten hat, solange die Pixel

@@ -390,7 +390,7 @@ def dedupe_cards():
 @app.post("/api/cards/upload")
 def upload_cards(
     files: list[UploadFile] = File(...),
-    bleed_mode: str = Form("mpc"),
+    bleed_mode: str = Form("auto"),
     bleed_mm: float = Form(3.0),
     fill_corners: bool = Form(True),
     auto_rotate: bool = Form(True),
@@ -804,7 +804,8 @@ def mpcfill_import_start(file: UploadFile = File(...), bleed_mode: str = Form("m
         raise ValueError("Die MPC-Fill-Bestellung enthält keine Vorderseiten.")
     name = re.sub(r"\.xml$", "", Path(file.filename or "").name, flags=re.I).strip() or "MPC-Fill-Bestellung"
     unique = list({e["id"] or f"#{i}": e for i, e in enumerate(order["fronts"])}.values())
-    jid = jobs.create("mpcfill", total=len(unique), name=name, downloaded=0, reused=0, failed=[])
+    jid = jobs.create("mpcfill", total=len(unique), name=name, downloaded=0, reused=0, failed=[],
+                      steps_total=len(unique), steps_done=0, phase="start")
     if bleed_mode not in imaging.BLEED_MODES:
         bleed_mode = "mpc"
     threading.Thread(target=_mpc_import_job, args=(jid, name, seq, unique, bleed_mode),
@@ -818,56 +819,82 @@ def _mpc_label(e: dict) -> str:
 
 
 def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bleed_mode: str) -> None:
+    """Fortschritt in Schritten: eine zu ladende Karte zählt 2 (geladen, aufbereitet), eine Karte
+    aus der Bibliothek 1. Jedes fertige Bild wird sofort gespeichert – auch bei Abbruch/Fehler."""
     try:
         cards = storage.get_cards()
         mapping = mpcfill.match_cards([e for e in unique if e["id"]], cards)
-        for e in unique:   # schon in der Bibliothek: nicht erneut laden
-            if mapping.get(e["id"]):
-                jobs.incr(jid, "reused")
-                jobs.incr(jid, "done")
+        reused = [e for e in unique if mapping.get(e["id"])]
+        todo = [e for e in unique if not mapping.get(e["id"])]
+        jobs.update(jid, steps_total=len(reused) + 2 * len(todo), phase="load")
         opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True,
                 "watermark": _upload_default("watermark", "auto")}
         by_hash = _by_phash(cards)
-        todo = [e for e in unique if not mapping.get(e["id"])]
-        new_cards: list[dict] = []
+        restyle: dict[str, str] = {}   # Karten-ID -> Anzeigename; Bibliotheksbild bekommt MPC-Padding
+        for e in reused:
+            jobs.incr(jid, "reused")
+            cid = mapping[e["id"]]
+            if cards[cid].get("bleed_mode") != bleed_mode and cid not in restyle:
+                restyle[cid] = _mpc_label(e)
+            else:
+                jobs.incr(jid, "done")
+                jobs.incr(jid, "steps_done")
+
+        def restyle_one(cid: str):
+            try:
+                if jobs.cancelled(jid):
+                    return None
+                jobs.update(jid, current=f"Bereitet auf: {restyle[cid]}")
+                card = deepcopy(cards[cid])
+                _apply_upload_opts(card, {"bleed_mode": bleed_mode})
+                _commit_cards(updated=[card])
+                return card
+            except Exception as ex:  # noqa: BLE001 – Karte bleibt dann im bisherigen Format
+                log.warning("MPC-Fill: %s nicht umgestellt: %s", restyle[cid], ex)
+                return None
+            finally:
+                jobs.incr(jid, "done")
+                jobs.incr(jid, "steps_done")
 
         def fetch(e):
             label = _mpc_label(e)
-            if jobs.cancelled(jid):
-                return e, None, None
-            jobs.update(jid, current=label)
+            steps = 0
             try:
+                if jobs.cancelled(jid):
+                    return e, None
                 if not e["id"]:
                     raise RuntimeError("keine Drive-ID in der XML")
+                jobs.update(jid, current=f"Lädt von Google Drive: {label}")
                 with tempfile.TemporaryDirectory() as td:
                     path = mpcfill.download_drive_image(e["id"], Path(td))
                     data = path.read_bytes()
+                jobs.incr(jid, "steps_done")
+                steps = 1
+                jobs.update(jid, current=f"Bereitet auf: {label}")
                 digest, ph, same = _find_existing(data, cards, by_hash)
                 if same:
-                    return e, same, None
+                    return e, same
                 card = _build_card(f"{label} ({e['id']}){path.suffix}", data, opts, digest, ph)
                 card["drive_id"] = e["id"]
-                return e, card["id"], card
+                return e, _commit_cards(new=[card]).get(card["id"], card["id"])  # sofort sichern
             except Exception as ex:  # noqa: BLE001 – Fehler je Karte melden, Rest weiter laden
                 log.warning("MPC-Fill: %s (%s) nicht geladen: %s", label, e["id"], ex)
                 jobs.append(jid, "failed", {"name": label, "error": str(ex)})
-                return e, None, None
+                return e, None
             finally:
+                jobs.incr(jid, "steps_done", 2 - steps)
                 jobs.incr(jid, "done")
 
         with ThreadPoolExecutor(max_workers=4) as ex:  # Google Drive mag keine Massenanfragen
-            for e, cid, card in ex.map(fetch, todo):
-                if not cid:
-                    continue
-                if card:
-                    new_cards.append(card)
-                mapping[e["id"]] = cid
-                jobs.incr(jid, "downloaded")
-        final = _commit_cards(new=new_cards)   # geladene Bilder bleiben auch bei Abbruch erhalten
+            list(ex.map(restyle_one, list(restyle)))
+            for e, cid in ex.map(fetch, todo):
+                if cid:
+                    mapping[e["id"]] = cid
+                    jobs.incr(jid, "downloaded")
         if jobs.cancelled(jid):
             jobs.update(jid, state="cancelled", current="")
             return
-        mapping = {k: final.get(v, v) if v else v for k, v in mapping.items()}
+        jobs.update(jid, phase="project", current="Projekt wird angelegt …")
         ids = [mapping.get(e["id"]) for e in seq]
         missing = sorted({_mpc_label(e) for e, cid in zip(seq, ids) if not cid})
         ids = [c for c in ids if c]

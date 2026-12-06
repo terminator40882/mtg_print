@@ -27,12 +27,13 @@ DEFAULTS_FILE = Path(__file__).parent / "defaults.json"
 BUILTIN_SETTINGS = {
     "default_layout": DEFAULT_LAYOUT,
     "upload_defaults": {
-        "bleed_mode": "mpc",
+        "bleed_mode": "auto",   # Padding beim Hochladen; MPC-Fill-Importe nutzen immer "mpc"
         "bleed_mm": 3.0,
         "fill_corners": True,
         "auto_rotate": True,
         "bleed_fill": "edge",
         "watermark": "auto",    # Wasserzeichen im schwarzen Rand: "auto" (schwärzen) | "off"
+        "v": 2,                 # Stand der Standardwerte (2: Padding "auto" statt "mpc")
     },
     "print": {
         # CUPS/PPD-Optionen je Drucker, z.B. {"inkjet": {"MediaType": "PhotographicGlossy"}}
@@ -94,6 +95,12 @@ def _migrate(s: dict) -> dict:
         s["spacing"] = "max" if s["spacing"].get("active") == "b" else "seamless"
     if s.get("spacing") == "guides":  # früherer Name des Modus "Die Cutter" (mit Hilfslinien)
         s["spacing"] = "narrow"
+    ud = s.get("upload_defaults")
+    if isinstance(ud, dict) and ud.get("v", 1) < 2:
+        # Standard-Padding war früher "mpc" -> einmalig auf "Automatisch" (eigene Wahl danach bleibt)
+        if ud.get("bleed_mode", "mpc") == "mpc":
+            ud["bleed_mode"] = "auto"
+        ud["v"] = 2
     return s
 
 

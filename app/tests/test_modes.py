@@ -203,3 +203,18 @@ def test_no_padding_image_not_cropped_and_reupload_updates_mode():
         r = c.post("/api/cards/upload", data={"bleed_mode": "none"},
                    files=[("files", ("scry.png", data, "image/png"))]).json()
         assert r["updated"] == []
+
+
+def test_upload_default_bleed_is_auto_and_old_mpc_default_migrates():
+    from mtgprint import config
+    assert storage.get_settings()["upload_defaults"]["bleed_mode"] == "auto"
+    # alte settings.json: "mpc" war der frühere Standard -> einmalig "Automatisch"
+    config.SETTINGS_FILE.write_text(json.dumps({"upload_defaults": {"bleed_mode": "mpc", "fill_corners": False}}))
+    ud = storage.get_settings()["upload_defaults"]
+    assert ud["bleed_mode"] == "auto" and ud["fill_corners"] is False and ud["v"] == 2
+    # eine danach bewusst gewählte Einstellung bleibt
+    storage.update_settings({"upload_defaults": {"bleed_mode": "mpc"}})
+    assert storage.get_settings()["upload_defaults"]["bleed_mode"] == "mpc"
+    # andere alte Werte bleiben unverändert
+    config.SETTINGS_FILE.write_text(json.dumps({"upload_defaults": {"bleed_mode": "none"}}))
+    assert storage.get_settings()["upload_defaults"]["bleed_mode"] == "none"

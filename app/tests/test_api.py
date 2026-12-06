@@ -203,8 +203,8 @@ def test_mpcfill_import_job_loads_all_fronts_into_new_project(monkeypatch):
     calls = []
     monkeypatch.setattr(mpcfill, "download_drive_image", _fake_drive(calls))
     with TestClient(app) as c:
-        # Gamma liegt schon in der Bibliothek -> wird übernommen, nicht geladen
-        c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
+        # Gamma liegt schon in der Bibliothek (Padding "auto") -> übernommen, nicht geladen, aber MPC-Format
+        c.post("/api/cards/upload", data={"bleed_mode": "auto"},
                files=[("files", ("Gamma.png", _png(color=COLORS["C"]), "image/png"))])
         before = {p["id"] for p in c.get("/api/projects").json()}
         r = c.post("/api/mpcfill/import", files={"file": ("Meine Bestellung.xml", MPC_XML_DL, "text/xml")})
@@ -213,6 +213,7 @@ def test_mpcfill_import_job_loads_all_fronts_into_new_project(monkeypatch):
         j = _wait_job(c, r.json()["job_id"])
         assert j["state"] == "done", j
         assert j["done"] == j["total"] == 4 and j["reused"] == 1 and j["downloaded"] == 2
+        assert j["steps_done"] == j["steps_total"] == 1 + 2 * 3      # je Download 2 Schritte
         assert [f["name"] for f in j["failed"]] == ["Kaputt"] and "kein Bild" in j["failed"][0]["error"]
         assert sorted(calls) == ["A" * 33, "D" * 33, "E" * 33]      # keine Rückseiten, kein Cardback, Gamma nicht
         res = j["result"]
@@ -223,6 +224,7 @@ def test_mpcfill_import_job_loads_all_fronts_into_new_project(monkeypatch):
         names = [cards[i]["name"] for i in p["pages"][0] if i]
         assert [n.split(" (")[0] for n in names] == ["Gamma", "Alpha", "Alpha", "Delta"]   # Slot-Reihenfolge
         assert cards[p["pages"][0][1]]["drive_id"] == "A" * 33
+        assert {cards[i]["bleed_mode"] for i in p["pages"][0] if i} == {"mpc"}   # MPC-Fill: immer MPC-Padding
         # zweiter Import derselben Bestellung: alles aus der Bibliothek
         calls.clear()
         j = _wait_job(c, c.post("/api/mpcfill/import", files={"file": ("x.xml", MPC_XML_DL, "text/xml")}).json()["job_id"])
@@ -242,6 +244,9 @@ def test_mpcfill_import_job_cancel_creates_no_project(monkeypatch):
         j = _wait_job(c, jid)
         assert j["state"] == "cancelled" and j["result"] is None
         assert len(c.get("/api/projects").json()) == before
+        # schon laufende Downloads werden fertig geladen und bleiben in der Bibliothek
+        saved = {x.get("drive_id") for x in c.get("/api/cards").json()}
+        assert {"A" * 33, "D" * 33} <= saved
         assert c.get("/api/jobs/gibtsnicht").status_code == 404
 
 
