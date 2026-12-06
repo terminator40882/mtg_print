@@ -105,7 +105,7 @@ def slots_per_page(layout: dict) -> int:
     return c * r
 
 
-SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "narrow": "Schmal"}
+SPACING_MODES = {"seamless": "Nahtlos", "max": "Maximaler Abstand", "narrow": "Die Cutter"}
 
 # Werte, die der jeweilige Abstand-Modus im Layout setzt (überschreibt das Projekt-Layout).
 _DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0, "corner_radius": 0.0,
@@ -113,7 +113,7 @@ _DEFAULTS = {"gap_y": -1.0, "bleed_limit": -1.0, "grid_shift_y": 0.0, "corner_ra
 SPACING_LAYOUTS = {
     "seamless": {"gap": 0.0, "spread": False, **_DEFAULTS},
     "max": {"gap": 0.0, "spread": True, **_DEFAULTS},
-    # Schmal: 0,4 mm Bleed rundum, 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) und
+    # Die Cutter: 0,4 mm Bleed rundum, 2,4 mm waagerecht (1,6 mm weiß zwischen den Bildern) und
     # 9,6 mm senkrecht zwischen den Karten. A4: 3 × 3 Karten. Das Raster sitzt 0,4 mm über der
     # Mitte (6,5 mm Rand oben, 7,3 mm unten). Der Bleed läuft um die runden Kartenecken herum
     # (Radius Karte 3 mm + 0,4 mm Bleed = 3,4 mm, konzentrisch zur Kartenecke). Keine Schnittmarken.
