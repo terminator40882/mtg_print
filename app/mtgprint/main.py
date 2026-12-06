@@ -29,7 +29,7 @@ log = logging.getLogger("mtgprint")
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_ZIP_BYTES = 4 * 1024 ** 3
-DETECT_V = 8  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
+DETECT_V = 9  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
 UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners", "watermark")
 _upload_lock = threading.Lock()
 

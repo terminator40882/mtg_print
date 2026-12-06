@@ -345,6 +345,17 @@ LB_STYLE_THICK = 1.4     # … und deutlich anderer Strichstärke (Schrifthöhe 
                          # Proxyshop setzt den Erstellernamen oft in Kapitälchen direkt neben die Nummer)
 LB_SPLIT = 0.08          # Zeilenprofil darunter = Lücke zwischen zwei sich berührenden Zeilen
 LB_ALIGN = 1.0           # nach großer Lücke bündig über einem Wort der 2. Zeile = Proxyshop-Spalte (bleibt)
+                         # (nur noch, wenn der Künstler oben steht)
+# Glyphen der oberen Zeile: Vorlagen aus tools/make_glyphs.py
+GLYPH_FILE = Path(__file__).with_name("glyphs.npz")
+LB_GLYPH = (12, 16)      # Vorlagenraster (Breite, Höhe)
+LB_ASPECT = 0.35         # Abzug je Unterschied im (log.) Seitenverhältnis
+LB_LETTER = 0.06         # Buchstabe: Vorsprung vor der besten Ziffer …
+LB_DIGIT = 0.1           # … Ziffer: Vorsprung vor dem besten Buchstaben (sonst zweideutig)
+LB_LINE_GAP = 1.2        # Nummernzeile: höchstens so weit (× Versalhöhe) über der zweiten Zeile
+LB_BRUSH = 0.25          # Pinsel „✑“: Vorsprung vor jeder Ziffer und jedem Buchstaben
+LB_AMBIG = set("OoQDIliSsZzBG")       # sehen Ziffern zu ähnlich (0, 1, 5, 2, 8, 6)
+LB_RARITY = set("CURMSPLTBcurmsplt")  # Seltenheit (Common … Mythic, Special, Promo, Land, Token, Bonus)
 
 
 def _runs(idx: np.ndarray, gap: float) -> list[tuple[int, int]]:
@@ -438,11 +449,129 @@ def _split_line(prof: np.ndarray, r0: int, r1: int) -> list[list[int]]:
     return _split_line(prof, r0, r0 + i) + _split_line(prof, r0 + i + 1, r1)
 
 
+@functools.cache
+def _glyph_templates() -> tuple:
+    z = np.load(GLYPH_FILE)
+    chars = str(z["chars"])
+    vecs = np.array([_norm_vec(a) for a in z["imgs"]])
+    is_digit = np.array([c in str(z["digits"]) for c in chars])
+    return (chars, vecs, np.log(z["aspect"]), is_digit,
+            _norm_vec(z["brush"]), float(np.log(z["brush_aspect"])))
+
+
+def _norm_vec(img: np.ndarray) -> np.ndarray:
+    v = img.astype(np.float32).ravel()
+    v -= v.mean()
+    n = np.linalg.norm(v)
+    return v / n if n else v
+
+
+def _glyph_vec(a: np.ndarray) -> np.ndarray:
+    im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    return _norm_vec(np.asarray(im.resize(LB_GLYPH, Image.Resampling.BOX)))
+
+
+def _glyph(a: np.ndarray) -> tuple[str, float, float, float]:
+    """Ein Zeichen (Helligkeit 0..1) mit den Vorlagen vergleichen: (bestes Zeichen, beste Ziffer,
+    bester Buchstabe, Pinsel) – Korrelation minus Abzug für ein anderes Seitenverhältnis."""
+    chars, vecs, log_asp, is_digit, brush, brush_asp = _glyph_templates()
+    v = _glyph_vec(a)
+    asp = math.log(max(a.shape[1] / a.shape[0], 0.05))
+    s = vecs @ v - LB_ASPECT * np.abs(log_asp - asp)
+    return (chars[int(np.argmax(s))], float(s[is_digit].max()), float(s[~is_digit].max()),
+            float(v @ brush) - LB_ASPECT * abs(asp - brush_asp))
+
+
+def _pieces(g: np.ndarray, b: np.ndarray) -> list[dict]:
+    """Einzelzeichen einer Textzeile: Spaltenläufe der Maske, mit Helligkeit 0..1."""
+    out = []
+    for c0, c1 in _runs(np.flatnonzero(b.any(axis=0)), 1):
+        ys = np.flatnonzero(b[:, c0:c1].any(axis=1))
+        y0, y1 = int(ys[0]), int(ys[-1]) + 1
+        out.append({"c0": c0, "c1": c1, "y0": y0, "y1": y1,
+                    "a": np.clip((g[y0:y1, c0:c1] - 40) / 150, 0, 1)})
+    return out
+
+
+def _has_brush(pieces: list[dict], cap: float) -> bool:
+    """Steht das Pinsel-Symbol „✑“ (vor dem Künstlernamen) in der Zeile?"""
+    for p in pieces:
+        if 0.4 * cap <= p["y1"] - p["y0"] <= cap:
+            _, d, l, br = _glyph(p["a"])
+            if br - max(d, l) > LB_BRUSH:
+                return True
+    return False
+
+
+def _word_kind(pieces: list[dict], cap: float, base: float) -> str:
+    """Wortklasse der oberen Zeile: number, single (einzelner Großbuchstabe), neutral (nur
+    zweideutige Zeichen in Versalhöhe, z.B. „000“) oder text."""
+    if not pieces:
+        return "text"
+    n = n_letter = n_digit = 0
+    full_all = True
+    single = None
+    for p in pieces:
+        ch, d, l, _ = _glyph(p["a"])
+        # "/" mit angrenzender Ziffer verschmolzen: von über der Versalhöhe bis unter die Grundlinie
+        slashy = p["y0"] <= base - 0.95 * cap and p["y1"] > base + 0.08 * cap
+        full = p["y0"] <= base - 0.8 * cap and p["y1"] <= base + 0.15 * cap
+        n += 1
+        n_letter += not slashy and (not full or (l - d > LB_LETTER and ch not in LB_AMBIG))
+        n_digit += not slashy and full and d - l >= LB_DIGIT
+        full_all &= full or slashy
+        single = ch if full and not slashy else None
+    if n == 1 and single in LB_RARITY:
+        return "single"
+    if n_letter <= 0.25 * n and n_digit >= 1:
+        return "number"
+    if n_letter == 0 and full_all:
+        return "neutral"
+    return "text"
+
+
+def _number_line_keep(words: list[dict], pieces: list[dict], cap: float, base: float) -> list[bool]:
+    """Obere Zeile mit Nummer: welche Wörter bleiben (Sammlernummer und Seltenheitsbuchstabe)."""
+    kinds = ["sep" if w["sep"] else
+             _word_kind([p for p in pieces if p["c0"] >= w["x0"] and p["c1"] <= w["x1"]], cap, base)
+             for w in words]
+    idx = [i for i, k in enumerate(kinds) if k != "sep"]
+
+    def neighbour(i: int, step: int) -> int | None:
+        j = i + step
+        while 0 <= j < len(kinds) and kinds[j] == "sep":
+            j += step
+        return j if 0 <= j < len(kinds) else None
+    # zweideutige Wörter („000“, „0“) am Zeilenanfang (ggf. nach der Seltenheit) oder direkt neben
+    # einer Nummer gehören zu ihr (weite Laufweite trennt „0129“ in „01 29“)
+    if idx:
+        if kinds[idx[0]] == "single" and len(idx) > 1 and kinds[idx[1]] == "neutral":
+            kinds[idx[1]] = "number"
+        if kinds[idx[0]] == "neutral":
+            kinds[idx[0]] = "number"
+    changed = True
+    while changed:
+        changed = False
+        for i in idx:
+            if kinds[i] == "neutral" and any(0 <= j < len(kinds) and kinds[j] == "number" for j in (i - 1, i + 1)):
+                kinds[i] = "number"
+                changed = True
+    keep = []
+    for i, k in enumerate(kinds):
+        if k == "single":   # Seltenheit nur direkt vor oder nach der Nummer
+            k = "number" if any(j is not None and kinds[j] == "number"
+                                for j in (neighbour(i, -1), neighbour(i, 1))) else "text"
+        keep.append(k == "number")
+    return keep
+
+
 def _left_block_extras(im: Image.Image, H: int, W: int, top: int, y1: int, x0: int,
                        left_end: int, keep: np.ndarray, ch: int) -> np.ndarray | None:
-    """Maske (Analyse-Raster, Zeilen top..y1, Spalten x0..x0+left_end) der Zusätze im linken Block:
-    hinterer Teil der oberen Zeile nach einem Trenner (außer der Proxyshop-Spalte) und eine
-    dritte Zeile. None, wenn nichts zu entfernen ist."""
+    """Maske (Analyse-Raster, Zeilen top..y1, Spalten x0..x0+left_end) der Zusätze im linken Block.
+
+    Obere Zeile: alles außer Sammlernummer und Seltenheitsbuchstabe. Steht dort der Künstler
+    („✑ Name“), nur der hintere Teil nach einem Trenner (außer der Proxyshop-Spalte).
+    Dazu eine dritte Zeile. None, wenn nichts zu entfernen ist."""
     s = LB_SCALE
     cols = x0 + left_end
     if y1 - top < 3 or left_end < 4:
@@ -479,6 +608,14 @@ def _left_block_extras(im: Image.Image, H: int, W: int, top: int, y1: int, x0: i
     words = _words(top_b, LB_WORD_GAP * cap, dot=lambda p: _is_dot(p, cap, base))
     for w in words:
         w["sep"] = w["sep"] or _sep_kind(w, cap, base)
+    pieces = _pieces(g[l0:l1], top_b)
+    # Nummernzeile: dicht über der zweiten Zeile (sonst z.B. Flavor-Text einer dunklen Karte),
+    # ohne Künstler – darin bleiben nur Sammlernummer und Seltenheit
+    if lines[1][0] - l1 <= LB_LINE_GAP * cap and not _has_brush(pieces, cap):
+        for w, kept in zip(words, _number_line_keep(words, pieces, cap, base)):
+            if not kept:
+                out[l0:l1, w["x0"]:w["x1"]] = top_b[:, w["x0"]:w["x1"]]
+        return _left_block_finish(out, b, lines, x0, left_end)
     second = _words(b[lines[1][0]:lines[1][1]], LB_WORD_GAP * cap)
     starts = [w["x0"] for w in second[1:]]
 
@@ -518,6 +655,11 @@ def _left_block_extras(im: Image.Image, H: int, W: int, top: int, y1: int, x0: i
         sep_x = None
     if cut is not None:
         out[l0:l1, cut:] = top_b[:, cut:]
+    return _left_block_finish(out, b, lines, x0, left_end)
+
+
+def _left_block_finish(out: np.ndarray, b: np.ndarray, lines: list, x0: int, left_end: int) -> np.ndarray | None:
+    s = LB_SCALE
     if len(lines) >= 3:     # eigene dritte Zeile (z.B. "NOT FOR SALE" unter dem Künstler)
         r0, r1 = lines[-1]
         out[r0:r1] = b[r0:r1]
@@ -542,8 +684,9 @@ def find_watermark(im: Image.Image, fx: float, fy: float) -> dict | None:
     Widerstandskraft-Box, Loyalitäts-Schild, Holo-Stempel, Schatten), ist geschützt.
     Die übrigen hellen Pixel im Band werden zu Blöcken zusammengefasst; der Block am
     linken Rand (Set, Nummer, Künstler) bleibt, alles rechts davon gilt als Wasserzeichen.
-    In diesem Block werden nur Zusätze entfernt (``_left_block_extras``): der hintere Teil der
-    oberen Zeile nach einem Trenner („• NOT FOR SALE“) und eine eigene dritte Zeile.
+    In diesem Block werden nur Zusätze entfernt (``_left_block_extras``): in der oberen Zeile alles
+    außer Sammlernummer und Seltenheit („PROXY“, „Esax's Proxy“, „• NOT FOR SALE“) und eine eigene
+    dritte Zeile.
     """
     small = im.convert("RGB")
     if small.width != WM_ANALYSIS_W:

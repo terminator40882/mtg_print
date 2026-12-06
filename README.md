@@ -173,27 +173,46 @@ Kantenglättung), nie eine ganze Fläche – und nur, wenn es eindeutig ist:
 
 ### Zusätze in den Sammlerinfos unten links
 
-Im Block mit Set, Nummer und Künstler werden nur **Zusätze** entfernt:
+Im Block mit Set, Nummer und Künstler bleibt nur, was zur Karte gehört.
 
-- der hintere Teil der oberen Zeile nach einem Trenner, samt Trenner – z.B.
-  „WillieTanner Proxy **• NOT FOR SALE**“, „Torch-Proxy **• CASUAL ONLY**“, „PROXY **| Not for Sale**“,
-  „2026 U 40K **Not For Sale**“ (große Lücke) oder „2021 Custom Proxy **NOT FOR SALE**“ (Wechsel
-  zu deutlich fetterer Schrift);
-- eine eigene **dritte Zeile** unter Set und Künstler, z.B. „NOT FOR SALE“.
+**Obere Zeile:** Es bleiben nur die **Sammlernummer** und der **Seltenheitsbuchstabe**. Alles andere
+in dieser Zeile wird geschwärzt.
+
+| Obere Zeile | bleibt | wird geschwärzt |
+|---|---|---|
+| „2021 PROXY“ | 2021 | PROXY |
+| „C 0129 Esax's Proxy“ | C 0129 | Esax's Proxy |
+| „M 0696 PROXY \| Not for Sale“ | M 0696 | PROXY \| Not for Sale |
+| „004/010 P Judge“ | 004/010 P | Judge |
+| „2026 U 40K Not For Sale“ | 2026 U | 40K Not For Sale |
+| „2021 Custom Proxy NOT FOR SALE“ | 2021 | Custom Proxy NOT FOR SALE |
+| „WillieTanner Proxy • NOT FOR SALE“ | – | die ganze Zeile |
+
+**Dritte Zeile:** Eine eigene Zeile unter Set und Künstler (z.B. „NOT FOR SALE“) wird entfernt.
 
 Es bleibt:
 
-- der vordere Teil der oberen Zeile („WillieTanner Proxy“);
-- die Künstlerzeile;
-- in Proxyshop-Vorlagen die Spalte oben rechts im Block (Seltenheit, „PROXY“, Erstellername wie
-  „Esax's Proxy“), die über dem Künstler beginnt;
+- die zweite Zeile mit Set, Sprache und Künstler;
 - einzeilige Blöcke („MTG Proxy - Not for resale • EN ✑ …“), damit kein Loch mitten in der Zeile
   entsteht;
 - alles, was nicht auf einfarbig schwarzem Rand steht.
 
-Die App liest keine Schrift, sie entscheidet nach Lage und Form. Steht im Zusatz-Platz einer solchen
-Vorlage etwas anderes, z.B. ein fettes „Proxy“, wird es ebenfalls entfernt. Umgekehrt bleibt ein
-„Not for sale“, das genau in der Proxyshop-Spalte steht (dort, wo sonst „PROXY“ steht).
+**Ausnahmen in der oberen Zeile:**
+
+- Steht dort der Künstler („✑ ERIC BLAIR“), ist es keine Nummernzeile. Dann wird nur der hintere Teil
+  nach einem Trenner wie „•“ oder „|“ entfernt.
+- Dasselbe gilt, wenn die Zeile deutlich über dem Block steht. Das ist z.B. das Ende des Flavor-Texts
+  einer dunklen Karte.
+
+Die App liest keine Schrift. Für die obere Zeile vergleicht sie jedes Zeichen mit Vorlagen von Ziffern
+und Buchstaben aus freien Schriften (`mtgprint/glyphs.npz`, erzeugt mit `tools/make_glyphs.py`).
+
+- Ein Wort aus Ziffern und „/“ gilt als Nummer. Dazu zählen auch weit gesperrte Teile wie „01 29“.
+- Ein einzelner Großbuchstabe direkt neben der Nummer gilt als Seltenheit.
+- Zeichen, die wie Ziffern aussehen („O“, „I“), zählen am Zeilenanfang und neben einer Nummer zur
+  Nummer. Im Zweifel bleibt also eher etwas stehen.
+- Ungewöhnliche Schriften können trotzdem danebenliegen. Eine „Ø24“ mit durchgestrichener Null gilt
+  z.B. als Text. Dann hilft *Nicht verändern* an der Karte.
 
 Geprüft an mehreren hundert MPC-Fill-Bildern verschiedener Ersteller (Kreaturen, Planeswalker, Spontanzauber …).
 

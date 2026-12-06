@@ -237,52 +237,96 @@ def _run(tmp_path, im, name="c.png"):
     return imaging.prepare(_save(im, tmp_path / name), {"bleed_mode": "mpc"})
 
 
-def test_left_block_extra_after_bullet_is_removed(tmp_path):
-    im, (left, dot, extra) = _block_card([("WillieTanner Proxy", 0, False), ("•", 6, False),
-                                          ("NOT FOR SALE", 6, True)], "> COSMIN PODAR")
+def _brush(im, x, y, h=14):
+    """Pinsel-Symbol „✑“ vor dem Künstlernamen (Vorlage aus glyphs.npz)."""
+    a = np.load(imaging.GLYPH_FILE)["brush"]
+    b = Image.fromarray(a).resize((round(h * 22 / 14), h), Image.Resampling.BICUBIC)
+    im.paste(Image.new("RGB", b.size, (235, 235, 235)), (x, y), b)
+    return (x, y, x + b.width, y + h)
+
+
+def _kept(out, boxes):
+    return [bool(_region(out.image, b).max() > 200) for b in boxes]
+
+
+def test_left_block_proxy_line_without_number_is_removed(tmp_path):
+    """„WillieTanner Proxy • NOT FOR SALE“: keine Nummer, keine Seltenheit – die ganze Zeile geht."""
+    im, boxes = _block_card([("WillieTanner Proxy", 0, False), ("•", 6, False),
+                             ("NOT FOR SALE", 6, True)], "> COSMIN PODAR")
     out = _run(tmp_path, im)
     assert out.watermark is not None
-    assert _region(out.image, dot).max() < 30 and _region(out.image, extra).max() < 30
-    assert _region(out.image, left).max() > 200            # "WillieTanner Proxy" bleibt
+    assert _kept(out, boxes) == [False, False, False]
     assert _region(out.image, _line(1)).max() > 200        # Künstlerzeile bleibt
 
 
-def test_left_block_extra_after_bar_is_removed(tmp_path):
-    im, (num, proxy, bar, extra) = _block_card([("M 0696", 0, False), ("PROXY", 50, False), ("|", 8, False),
-                                                ("Not for Sale", 8, False)], "CMM • EN > DONATO GIANCOLA")
+@pytest.mark.parametrize("top,second,kept", [
+    ([("2021", 0, False), ("PROXY", 60, False)], "EDH * EN  > MATT BURDETTE", [True, False]),
+    ([("C 0129", 0, False), ("Esax's Proxy", 30, True)], "SOC • EN > CONSTANTIN MARIN", [True, False]),
+    ([("R 2467", 0, False), ("SLIVER'S PROXY", 8, True)], "SLD * EN > CHRIS SEAMAN", [True, False]),
+    ([("M 0696", 0, False), ("PROXY", 50, False), ("|", 8, False), ("Not for Sale", 8, False)],
+     "CMM • EN > DONATO GIANCOLA", [True, False, False, False]),
+    ([("004/010 P", 0, False), ("Judge", 8, False)], "J20 * EN > ANNA STEINBAUER", [True, False]),
+    ([("2026", 0, False), ("U", 60, False), ("40K", 8, False), ("Not For Sale", 60, False)],
+     "MTG • EN > EDFX", [True, True, False, False]),
+])
+def test_left_block_number_line_keeps_only_number_and_rarity(tmp_path, top, second, kept):
+    im, boxes = _block_card(top, second)
     out = _run(tmp_path, im)
-    assert _region(out.image, bar).max() < 30 and _region(out.image, extra).max() < 30
-    assert _region(out.image, num).max() > 200 and _region(out.image, proxy).max() > 200
+    assert out.watermark is not None
+    assert _kept(out, boxes) == kept
+    assert _region(out.image, _line(1)).max() > 200
 
 
-def test_left_block_style_change_without_separator_is_removed(tmp_path):
-    """„2021 Custom Proxy NOT FOR SALE“: der fette Teil ist der Zusatz."""
-    im, (left, extra) = _block_card([("2021 Custom Proxy", 0, False), ("NOT FOR SALE", 10, True)],
-                                    "C21 • EN > JESPER EJSING")
+def test_left_block_number_with_custom_text_keeps_number(tmp_path):
+    """„2021 Custom Proxy NOT FOR SALE“: nur „2021“ bleibt."""
+    im, (num, text, extra) = _block_card([("2021", 0, False), ("Custom Proxy", 10, False),
+                                          ("NOT FOR SALE", 10, True)], "C21 • EN > JESPER EJSING")
     out = _run(tmp_path, im)
-    assert _region(out.image, extra).max() < 30
-    assert _region(out.image, left).max() > 200 and _region(out.image, _line(1)).max() > 200
+    assert _kept(out, [num, text, extra]) == [True, False, False]
 
 
 def test_left_block_third_line_is_removed(tmp_path):
-    im, boxes = _block_card([("2021", 0, False), ("PROXY", 60, False)], "EDH * EN  > MATT BURDETTE", "NOT FOR SALE")
+    im, (num, proxy) = _block_card([("2021", 0, False), ("PROXY", 60, False)], "EDH * EN  > MATT BURDETTE",
+                                   "NOT FOR SALE")
     out = _run(tmp_path, im)
     assert _region(out.image, _line(2)).max() < 30
-    assert all(_region(out.image, b).max() > 200 for b in boxes)    # obere Zeile samt "PROXY" bleibt
+    assert _kept(out, [num, proxy]) == [True, False]
     assert _region(out.image, _line(1)).max() > 200
 
 
 @pytest.mark.parametrize("top,second", [
-    ([("2021", 0, False), ("PROXY", 60, False)], "EDH * EN  > MATT BURDETTE"),     # Proxyshop-Spalte
-    ([("R 2467", 0, False), ("SLIVER'S PROXY", 8, True)], "SLD * EN > CHRIS SEAMAN"),  # Apostroph ist kein "•"
-    ([("2021 Custom Proxy", 0, False), ("Only", 10, False)], "C21 • EN > JESPER EJSING"),  # gleiche Schrift
+    ([("190/050 U", 0, False)], "CMM • EN > RK POST"),                        # nur Nummer + Seltenheit
+    ([("29", 0, False), ("P", 80, False)], "PLST • EN > SIMON DOMINIC"),
+    ([("U 0012", 0, False)], "DEL • EN > FAN2GOLD"),
     ([("MTG Proxy - Not for resale", 0, False), ("•", 6, False), ("EN > UNKNOWN", 6, False)], ""),  # einzeilig
 ])
 def test_left_block_without_extras_stays(tmp_path, top, second):
     im, boxes = _block_card(top, second)
     out = _run(tmp_path, im)
     assert out.watermark is None
-    assert all(_region(out.image, b).max() > 200 for b in boxes)
+    assert all(_kept(out, boxes))
+
+
+def test_left_block_artist_on_top_keeps_round_ten_rule(tmp_path):
+    """„✑ ERIC BLAIR“ oben, „MPC • EN Proxy“ darunter: keine Nummernzeile – nichts wird entfernt."""
+    im, (name,) = _block_card([("ERIC BLAIR", 24, True)], "MPC • EN  Proxy")
+    brush = _brush(im, COLLECTOR[0], LINE1 + 4)
+    out = _run(tmp_path, im)
+    assert out.watermark is None
+    assert _kept(out, [brush, name]) == [True, True]
+
+
+def test_glyph_classification_digits_and_letters():
+    """Ziffern und Buchstaben in einer anderen Größe und fett werden richtig eingeordnet."""
+    font = ImageFont.load_default(size=27)
+    for ch, digit in [(c, True) for c in "23456789"] + [(c, False) for c in "PRXYKEWNAH"]:
+        im = Image.new("L", (60, 60))
+        ImageDraw.Draw(im).text((10, 5), ch, font=font, fill=255, stroke_width=1, stroke_fill=255)
+        a = np.asarray(im, np.float32) / 255
+        ys, xs = np.nonzero(a > 0.3)
+        _, d, l, br = imaging._glyph(a[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
+        assert (d > l) is digit, ch
+        assert br < max(d, l), ch
 
 
 def test_creator_logo_off_center_is_removed_colored_stays(tmp_path):
@@ -310,8 +354,8 @@ def test_dark_painting_reaching_into_border_is_left_alone(tmp_path):
 
 def test_marked_parts_leave_kept_collector_info_out(tmp_path):
     """Zum Anzeigen je Fund eine Box: Zusatz links und Wasserzeichen rechts getrennt."""
-    im, (left, dot, extra) = _block_card([("WillieTanner Proxy", 0, False), ("•", 6, False),
-                                          ("NOT FOR SALE", 6, True)], "> COSMIN PODAR")
+    im, (num, proxy, dot, extra) = _block_card([("2021", 0, False), ("PROXY", 60, False), ("•", 6, False),
+                                                ("NOT FOR SALE", 6, True)], "EDH * EN  > MATT BURDETTE")
     d = ImageDraw.Draw(im)
     for i in range(0, WATERMARK[2] - WATERMARK[0], 8):
         d.rectangle((WATERMARK[0] + i, WATERMARK[1], WATERMARK[0] + i + 3, WATERMARK[3]), fill=(220, 220, 220))
@@ -319,7 +363,7 @@ def test_marked_parts_leave_kept_collector_info_out(tmp_path):
     parts = sorted(out.watermark_parts)
     assert len(parts) == 2
     (ax0, ay0, ax1, ay1), (bx0, _, bx1, _) = [(p[0] * W, p[1] * H, p[2] * W, p[3] * H) for p in parts]
-    assert ax0 <= dot[0] and ax1 >= extra[2] - 2 and ax0 > left[2] - 4      # nur der Zusatz …
+    assert ax0 <= proxy[0] + 1 and ax1 >= extra[2] - 2 and ax0 > num[2] - 4     # nur der Zusatz …
     assert ay1 < LINE2 + 6                                                   # … ohne Künstlerzeile
     assert bx0 <= WATERMARK[0] and bx1 >= WATERMARK[2]
     thumb = imaging.make_thumbnail(_save(im, tmp_path / "t.png"), {"bleed_mode": "mpc"}, tmp_path / "t.jpg")
