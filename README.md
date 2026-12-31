@@ -228,7 +228,7 @@ Geprüft an mehreren hundert MPC-Fill-Bildern verschiedener Ersteller (Kreaturen
 
 Unten rechts im Kartenrand kann ein **kleines Symbol** stehen, z.B. dort, wo ein Wasserzeichen
 geschwärzt wurde. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten
-rechts*): **Nichts**, **Goblin** (klassischer Goblinkopf) oder **Totenkopf**. Es gilt für Vorschau, PDF
+rechts*): **Nichts**, **Goblin** (klassischer Goblinkopf), **Totenkopf** oder **Izzet** (Flamme). Es gilt für Vorschau, PDF
 und Druck dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der
 Bibliothek bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
 
@@ -346,7 +346,7 @@ wenn Schnittmarken gedruckt werden.
 belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
 Option „Auswahl“ automatisch).
 
-**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin / Totenkopf). Alle übrigen
+**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin / Totenkopf / Izzet). Alle übrigen
 Layoutwerte kommen aus dem aktiven Druckprofil (Reiter *Drucker*) und gelten für alle Projekte.
 Bestehende Installationen übernehmen sie einmalig aus dem zuletzt geöffneten Projekt.
 

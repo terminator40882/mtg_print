@@ -143,6 +143,22 @@ SHAPES: dict[str, dict] = {
             ("cut", "polygon", [(52, 62), (64, 86), (68, 110), (58, 126), (42, 126), (32, 110), (38, 88), (46, 96)]),
         ],
     },
+    # Izzet: geschlossene Flamme mit kleiner Nebenzunge links (eigene Form, nicht das Gildenlogo)
+    "izzet": {
+        "view": (92, 130),
+        "ops": [
+            ("add", "polygon", [(48, 0), (51.2, 7.6), (55.6, 14.9), (61, 22), (66.9, 29.3), (73, 36.8), (78.8, 44.6),
+                                (84, 53.1), (88.2, 62.4), (91, 72.6), (92, 84), (91.4, 92.1), (89.7, 99.5),
+                                (87, 106.3), (83.3, 112.3), (78.8, 117.5), (73.4, 121.9), (67.4, 125.4),
+                                (60.8, 127.9), (53.6, 129.5), (46, 130), (37.9, 129.4), (30.5, 127.7), (23.7, 124.9),
+                                (17.7, 121.2), (12.5, 116.5), (8.1, 111), (4.6, 104.7), (2.1, 97.7), (0.5, 90.1),
+                                (0, 82), (0.2, 76.8), (0.9, 71.9), (1.9, 67.3), (3.3, 63), (5, 59), (6.9, 55.2),
+                                (9, 51.6), (11.3, 48.3), (13.6, 45.1), (16, 42), (16.7, 45.4), (17.7, 48.5),
+                                (18.8, 51.2), (20.2, 53.6), (21.8, 55.8), (23.5, 57.6), (25.4, 59.1), (27.5, 60.3),
+                                (29.7, 61.3), (32, 62), (30.6, 54.9), (29.8, 47.9), (29.8, 41), (30.4, 34.4),
+                                (31.8, 28), (33.7, 21.8), (36.4, 15.9), (39.6, 10.3), (43.5, 5)]),
+        ],
+    },
     # Krone mit drei Zacken
     "crown": {
         "view": (150, 104),
@@ -178,6 +194,7 @@ PROFILES: dict[str, dict] = {
     "skull": _p("Totenkopf", "Frontal, runder Schädel mit großen Augenhöhlen und drei Zähnen.", "skull", 2.4),
     "dragon": _p("Drachenkopf", "Seitlich, lange Schnauze und zwei Hörner.", "dragon", 2.6),
     "flame": _p("Flamme", "Flamme mit ausgesparter Innenflamme.", "flame", 2.6),
+    "izzet": _p("Izzet", "Geschlossene Flamme mit kleiner Nebenzunge.", "izzet", 2.6),
     "crown": _p("Krone", "Drei Zacken mit Kugeln.", "crown", 2.2),
 }
 for _k, _v in PROFILES.items():  # Gruppierung in der Auswahl
@@ -226,7 +243,7 @@ def get_profile(symbol_settings: dict | None) -> dict | None:
 
 
 # Im Reiter "Layout" pro Projekt wählbar ("goblin" = Klassisch · Goblinkopf)
-SELECTABLE = {"none": "Nichts", "goblin": "Goblin", "skull": "Totenkopf"}
+SELECTABLE = {"none": "Nichts", "goblin": "Goblin", "skull": "Totenkopf", "izzet": "Izzet"}
 
 
 def project_symbol(key: str | None) -> dict | None:

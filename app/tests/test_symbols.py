@@ -284,18 +284,19 @@ def test_preview_and_print_agree(tmp_path, draw):
         assert meta["symbol_places"][key]["ink"] == big.symbol_ink
 
 
-def test_skull_keeps_its_own_width_and_place(tmp_path):
-    """Der Totenkopf ist schmaler als der Goblin: gleicher Platz rechtsbündig, eigenes Seitenverhältnis."""
+@pytest.mark.parametrize("key", ["skull", "izzet"])
+def test_narrow_symbols_keep_their_own_width_and_place(tmp_path, key):
+    """Totenkopf und Flamme sind schmaler als der Goblin: gleicher Platz rechtsbündig, eigenes Seitenverhältnis."""
     p = _save(_card(), tmp_path / "c.png")
     places = imaging.make_thumbnail(p, {"bleed_mode": "mpc"}, tmp_path / "t.jpg",
                                     places=symbols.PLACEMENT_PROFILES)["symbol_places"]
-    (gx0, gy0, gx1, gy1), (x0, y0, x1, y1) = places["goblin"]["box"], places["skull"]["box"]
+    (gx0, gy0, gx1, gy1), (x0, y0, x1, y1) = places["goblin"]["box"], places[key]["box"]
     assert abs(x1 - gx1) < 0.003 and abs(y0 - gy0) < 0.003 and abs(y1 - gy1) < 0.003
-    assert ((x1 - x0) * W) / ((y1 - y0) * H) == pytest.approx(120 / 126, abs=0.05)
-    out = imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=symbols.project_symbol("skull"))
+    assert ((x1 - x0) * W) / ((y1 - y0) * H) == pytest.approx(symbols.aspect(key), abs=0.05)
+    out = imaging.prepare(p, {"bleed_mode": "mpc"}, symbol=symbols.project_symbol(key))
     bx = [round(v) for v in _px(out.symbol, out.image.size)]
     sym = np.asarray(out.image.convert("L"))[bx[1]:bx[3], bx[0]:bx[2]]
-    m = np.asarray(symbols.render_mask("skull", sym.shape[0]))
+    m = np.asarray(symbols.render_mask(key, sym.shape[0]))
     h, w = min(sym.shape[0], m.shape[0]), min(sym.shape[1], m.shape[1])
     assert np.corrcoef(sym[:h, :w].ravel(), m[:h, :w].ravel())[0, 1] > 0.8
 
@@ -348,7 +349,7 @@ def test_api_symbol_per_project(tmp_path):
     _card().save(buf, "PNG")
     with TestClient(app) as c:
         info = c.get("/api/info").json()
-        assert info["symbol_options"] == {"none": "Nichts", "goblin": "Goblin", "skull": "Totenkopf"}
+        assert info["symbol_options"] == {"none": "Nichts", "goblin": "Goblin", "skull": "Totenkopf", "izzet": "Izzet"}
         cid = c.post("/api/cards/upload", data={"bleed_mode": "mpc"},
                      files=[("files", ("wm.png", buf.getvalue(), "image/png"))]).json()["added"][0]
         card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
@@ -380,8 +381,9 @@ def test_api_symbol_per_project(tmp_path):
             return box.max()
 
         assert symbol_brightness() > 150
-        assert c.put(f"/api/projects/{pid}", json={"symbol": "skull"}).json()["symbol"] == "skull"
-        assert symbol_brightness() > 150
+        for key in ("skull", "izzet"):
+            assert c.put(f"/api/projects/{pid}", json={"symbol": key}).json()["symbol"] == key
+            assert symbol_brightness() > 150
         assert c.put(f"/api/projects/{pid}", json={"symbol": "none"}).json()["symbol"] == "none"
         assert symbol_brightness() < 80
         # neue Projekte starten immer ohne Symbol, Duplikate übernehmen das des Originals
@@ -437,4 +439,4 @@ def test_existing_cards_get_symbol_thumbnail_without_saving_settings(tmp_path):
         cards[cid].pop("symbol_places")
         storage.save_cards(cards)
         card = next(x for x in c.get("/api/cards").json() if x["id"] == cid)
-        assert set(card["symbol_places"]) == {"goblin", "skull"} and all(card["symbol_places"].values())
+        assert set(card["symbol_places"]) == {"goblin", "skull", "izzet"} and all(card["symbol_places"].values())
