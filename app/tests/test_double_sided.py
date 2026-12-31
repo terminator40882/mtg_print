@@ -69,8 +69,8 @@ def test_back_pdf_only_own_backs_mirrored_and_empty_sheets_skipped():
         mid = [(q["x"] + q["w"] / 2, q["y"] + q["h"] / 2) for q in s]
 
         r = c.post(f"/api/projects/{pid}/pdf", json={}).json()
-        assert r["pages"] == 2 and r["cards"] == 2
-        pix = _pixmap(c, r, 1)
+        assert r["pages"] == 1 and r["cards"] == 2 and r["sheets"] == [2]   # leeres Blatt 1 weggelassen
+        pix = _pixmap(c, r)
         assert _near(_at(pix, *mid[0]), RED) and _near(_at(pix, *mid[1]), BLUE)
 
         r = c.post(f"/api/projects/{pid}/pdf", json={"side": "back"}).json()

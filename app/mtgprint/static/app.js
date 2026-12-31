@@ -1485,6 +1485,9 @@ async function openPrintDialog(keep = null) {
   else if (calProf && calProf.paper && calProf.paper !== pkey) warn += `<div class="alert warn">Das Kalibrierprofil „${esc(calProf.name)}“ wurde für „${esc(paperLabel(calProf.paper))}“ angelegt, gedruckt wird auf ${esc(paperLabel(pkey))}.</div>`;
   if (back) warn = `<div class="alert info"><b>Nur Rückseiten, links ↔ rechts gespiegelt.</b> Die Blätter mit den gedruckten Vorderseiten wie eine Buchseite
       um die lange Kante wenden (oben bleibt oben) und wieder einlegen. Betrifft <b>${sheetsTxt(sheets)}</b>; Blätter ohne eigene Rückseite werden übersprungen.${backShift() ? ` Versatz: <b>${mmTxt(backShift())}</b>.` : ''}</div>${warn}`;
+  // Seiten ohne Bild lässt der Server weg, außer das Häkchen ist gesetzt
+  const filled = S.project.pages.filter((p) => p.some((s) => S.cardMap[frontId(s)])).length;
+  const empty = S.project.pages.length - filled;
   const k = keep || {};
   const pgSel = k.pages ?? '';
   const optTxt = printOptionsSummary(pr);
@@ -1494,9 +1497,10 @@ async function openPrintDialog(keep = null) {
     <div class="form">
       <label>Seiten</label>
       <div class="radio-list" style="margin:0">
-        <label><input type="radio" name="pr-pages" value="" ${pgSel === '' ? 'checked' : ''}> ${back ? `Alle mit Rückseiten (${sheets.length})` : `Alle (${S.project.pages.length})`}</label>
+        <label><input type="radio" name="pr-pages" value="" ${pgSel === '' ? 'checked' : ''}> ${back ? `Alle mit Rückseiten (${sheets.length})` : `Alle mit Karten (${filled})`}</label>
         <label><input type="radio" name="pr-pages" value="${curPage}" ${pgSel === String(curPage) ? 'checked' : ''}> Aktuelle Seite (${curPage})</label>
         <label><input type="radio" name="pr-pages" value="custom" ${pgSel === 'custom' ? 'checked' : ''}> Auswahl <input type="text" id="pr-custom" placeholder="z.B. 1-3,5" style="width:120px" value="${esc(k.custom || '')}"></label>
+        ${!back && empty ? `<label><input type="checkbox" id="pr-empty" ${k.empty ? 'checked' : ''}> Leere Seiten mit ausgeben (${empty})</label>` : ''}
       </div>
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="${k.copies || 1}">
     </div>`;
@@ -1510,7 +1514,7 @@ async function openPrintDialog(keep = null) {
       custom.addEventListener('input', pickCustom);
       // Druckprofil wechseln: aktivieren und den Dialog (ggf. mit den Optionen des anderen Druckers) neu öffnen
       $('#pr-pp', bg).addEventListener('change', async (e) => {
-        const cur = { pages: $('input[name=pr-pages]:checked', bg).value, custom: custom.value, copies: $('#pr-copies', bg).value };
+        const cur = { pages: $('input[name=pr-pages]:checked', bg).value, custom: custom.value, copies: $('#pr-copies', bg).value, empty: !!$('#pr-empty:checked', bg) };
         close(null);
         await activatePP(e.target.value);
         openPrintDialog(cur);
@@ -1544,7 +1548,7 @@ async function openPrintDialog(keep = null) {
       }
     }
     // Kalibrierung und Druckoptionen legt das Druckprofil fest (Server)
-    return { pages, copies: Number($('#pr-copies', bg).value) || 1, calibrated: true, printer: curPrinter(), side };
+    return { pages, copies: Number($('#pr-copies', bg).value) || 1, calibrated: true, printer: curPrinter(), side, include_empty: !!$('#pr-empty:checked', bg) };
   }
 }
 

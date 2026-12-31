@@ -332,6 +332,9 @@ duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit 
 **Drucken mit Strg+P:** Öffnet in jedem Reiter den Druckdialog der App statt den des Browsers (in der Ansicht
 *Rückseiten* den für die Rückseiten).
 
+**Leere Seiten:** Seiten ohne Karte kommen weder ins PDF noch in den Druck. Wer sie
+braucht, setzt im Druckdialog das Häkchen *Leere Seiten mit ausgeben*; es gilt nur für diesen Auftrag.
+
 **Karte in den Bögen finden (Strg+F):** Im Layout öffnet Strg+F eine Suchleiste über den Seiten.
 Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
 nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.

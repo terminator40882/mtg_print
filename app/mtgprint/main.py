@@ -791,16 +791,20 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     if side not in ("front", "back"):
         raise ValueError("Unbekannte Blattseite")
     pages = parse_pages(payload.get("pages"), len(p["pages"]))
-    if side == "back":  # Blätter ohne eigene Rückseite müssen nicht noch einmal durch den Drucker
-        pages = [i for i in pages if any(split_slot(s)[1] for s in p["pages"][i])]
+    cards = storage.get_cards()
+    # Seiten ohne Bild weglassen (Vorderseiten: außer mit ``include_empty``); Rückseiten: Blätter ohne
+    # eigene Rückseite müssen nie noch einmal durch den Drucker
+    missing = {i for n in pages for s in p["pages"][n] if (i := split_slot(s)[side == "back"]) and i not in cards}
+    if side == "back" or not payload.get("include_empty"):
+        pages = [i for i in pages if any(split_slot(s)[side == "back"] in cards for s in p["pages"][i])]
         if not pages:
-            raise ValueError("Die ausgewählten Seiten enthalten keine Karten mit eigener Rückseite")
+            raise ValueError("Die ausgewählten Seiten enthalten keine Karten"
+                             + (" mit eigener Rückseite" if side == "back" else ""))
     s = storage.get_settings()
     printer_id = _pid(payload.get("printer"), s)
     profile = None
     if payload.get("calibrated", True):
         profile = storage.get_profile(payload.get("profile_id"), printer_id)
-    cards = storage.get_cards()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     suffix = "_Rueckseiten" if side == "back" else ""
     suffix += "" if profile and profile["id"] != "default" else "_unkalibriert"
@@ -809,6 +813,7 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi,
                                       symbol=symbols.project_symbol(p.get("symbol")), side=side)
     result["sheets"] = [i + 1 for i in pages]
+    result["missing"] = sorted(missing | set(result["missing"]))  # auch von weggelassenen Seiten
     _cleanup_exports()
     return out, result, p
 
