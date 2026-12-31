@@ -329,6 +329,9 @@ wird kopiert, Slot auf die Kartenliste ziehen entfernt ihn. Seiten lassen sich v
 duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit Rückfrage),
 *Seite füllen*, Undo/Redo (Strg+Z / Strg+Y), Tastatursteuerung (Pfeile, Entf, Strg+D, Strg+C/V).
 
+**Drucken mit Strg+P:** Öffnet in jedem Reiter den Druckdialog der App statt den des Browsers (in der Ansicht
+*Rückseiten* den für die Rückseiten).
+
 **Karte in den Bögen finden (Strg+F):** Im Layout öffnet Strg+F eine Suchleiste über den Seiten.
 Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
 nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.

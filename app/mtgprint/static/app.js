@@ -801,6 +801,18 @@ function setupEditorEvents() {
   });
   $('#zoom').addEventListener('input', (e) => { S.zoom = +e.target.value; lsSet('zoom', S.zoom); renderPages(); });
 
+  let printOpening = false;
+  document.addEventListener('keydown', async (e) => {
+    // Strg+P: Druckdialog der App statt des Browsers (in jedem Reiter, auch aus Eingabefeldern)
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'p') return;
+    e.preventDefault();
+    if (e.repeat || printOpening || !S.project || $('.modal-bg')) return;
+    document.activeElement.blur();   // angefangene Eingabe (z.B. Versatz) noch übernehmen
+    printOpening = true;
+    // openPrintDialog endet, sobald der Dialog offen ist
+    try { await guard(() => openPrintDialog()); } finally { printOpening = false; }
+  });
+
   document.addEventListener('keydown', (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
     // Strg+F: im Editor die Bögen durchsuchen, in der Bibliothek das Suchfeld
