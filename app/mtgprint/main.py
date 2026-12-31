@@ -10,6 +10,8 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
+from copy import deepcopy
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -19,7 +21,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, calibration, config, imaging, mpcfill, pdfgen, printer, storage, symbols
+from . import __version__, calibration, config, imaging, jobs, mpcfill, pdfgen, printer, storage, symbol_place, symbols
 from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -27,7 +29,7 @@ log = logging.getLogger("mtgprint")
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_ZIP_BYTES = 4 * 1024 ** 3
-DETECT_V = 7  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
+DETECT_V = 9  # erhöhen, wenn sich Bleed-/Wasserzeichen-Erkennung ändern -> Karten werden neu analysiert
 UPLOAD_BLEED_KEYS = ("bleed_mode", "bleed_mm", "fill_corners", "watermark")
 _upload_lock = threading.Lock()
 
@@ -75,6 +77,10 @@ def _geometry(layout: dict, s: dict | None = None) -> dict:
 
 
 def _print_opts(s: dict, pid: str) -> dict:
+    """Gespeicherte Druckoptionen: die des aktiven Druckprofils, wenn es diesen Drucker nutzt."""
+    act = storage.active_print_profile(s)
+    if config.MODES[act["mode"]] == pid:
+        return act["options"]
     return s["print"]["options_by_printer"].get(pid, {})
 
 
@@ -93,14 +99,12 @@ def info():
         "spacing_layouts": SPACING_LAYOUTS,
         "bleed_modes": imaging.BLEED_MODES,
         "watermark_modes": imaging.WATERMARK_MODES,
-        "symbol_profiles": {k: {"name": v["name"], "description": v.get("description", ""),
-                                "height_mm": v.get("height_mm"), "has_shape": bool(v.get("shape")),
-                                "style": v.get("style", "")}
-                            for k, v in symbols.PROFILES.items()},
-        "symbol_size_range": symbols.SIZE_RANGE_MM,
+        "symbol_options": symbols.SELECTABLE,
         "papers": list(config.PAPER_SIZES_MM),
         "paper_labels": config.PAPER_LABELS,
         "presets": {k: v for k, v in PRESETS.items()},
+        "paper_presets": {k: v["label"] for k, v in PRESETS.items()},
+        "qualities": storage.QUALITIES,
         "card_default": [config.DEFAULT_CARD_W_MM, config.DEFAULT_CARD_H_MM],
         "calibration_ref": calibration.REF,
     }
@@ -113,60 +117,25 @@ def get_settings():
 
 @app.patch("/api/settings")
 def patch_settings(patch: dict = Body(...)):
-    before = _symbol()
-    s = storage.update_settings(patch)
-    if "symbol" in patch and _symbol(s) != before:
-        _refresh_symbol_cards(_symbol(s))
-    return s
+    return storage.update_settings(patch)
 
 
 # ---------------------------------------------------------------------------
-# Symbol unten rechts (Profile aus symbols.py, global für alle Karten)
+# Symbol unten rechts (pro Projekt: symbols.SELECTABLE)
 # ---------------------------------------------------------------------------
-def _symbol(s: dict | None = None) -> dict | None:
-    """Aktives Symbol-Profil (oder None = kein Symbol)."""
-    return symbols.get_profile((s or storage.get_settings()).get("symbol"))
-
-
 def _symbol_key(symbol: dict | None) -> str:
-    """Kennung des Symbols, mit dem eine Vorschau erzeugt wurde."""
-    return json.dumps(symbols.cache_key(symbol))
-
-
-def _refresh_symbol_cards(symbol: dict | None) -> int:
-    """Vorschaubilder aller Karten neu erzeugen (das Symbol sitzt auf jeder Karte mit freiem
-    schwarzem Rand unten rechts). Gibt die Anzahl zurück."""
-    cards = storage.get_cards()
-    todo = list(cards.values())
-    if todo:
-        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-            list(ex.map(lambda c: _refresh_card(c, symbol), todo))
-        storage.save_cards(cards)
-    return len(todo)
-
-
-@app.put("/api/symbol")
-def put_symbol(payload: dict = Body(...)):
-    """Symbol-Profil wählen: {"profile": "goblin", "height_mm": 2.4 | null}."""
-    prof = payload.get("profile", symbols.DEFAULT_PROFILE)
-    if prof not in symbols.PROFILES:
-        raise ValueError("Unbekanntes Symbol-Profil")
-    h = payload.get("height_mm")
-    if h is not None:
-        h = float(h)
-        lo, hi = symbols.SIZE_RANGE_MM
-        if not lo <= h <= hi:
-            raise ValueError(f"Symbolhöhe muss zwischen {lo} und {hi} mm liegen")
-    before = _symbol()
-    s = storage.update_settings({"symbol": {"profile": prof, "height_mm": h}})
-    n = _refresh_symbol_cards(_symbol(s)) if _symbol(s) != before else 0
-    return {"settings": s, "refreshed": n}
+    """Kennung der Symbol-Prüfung, mit der eine Vorschau erzeugt wurde (Vorschau ohne Symbol)."""
+    return json.dumps([symbols.cache_key(symbol), "overlay"])
 
 
 @app.get("/api/symbols/{profile_id}/preview.png")
-def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600)):
-    return Response(symbols.preview_png(profile_id, height), media_type="image/png",
-                    headers={"Cache-Control": "no-cache"})
+def symbol_preview(profile_id: str, height: int = Query(96, ge=16, le=600), transparent: bool = False,
+                   ink: str = Query("light", pattern="^(light|dark)$")):
+    if transparent:  # Einblendung in der Vorschau: hell (wie gedruckt auf Dunkel) oder schwarz
+        png = symbols.overlay_png(profile_id, height, None if ink == "light" else symbol_place.DARK[0])
+    else:
+        png = symbols.preview_png(profile_id, height)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.get("/api/symbols/demo.png")
@@ -216,13 +185,9 @@ def _set_detection(card: dict, w: int, h: int) -> None:
     card["detect_v"] = DETECT_V
 
 
-_CURRENT = object()
-
-
-def _refresh_card(card: dict, symbol=_CURRENT) -> dict:
+def _refresh_card(card: dict) -> dict:
     path = config.CARDS_DIR / card["file"]
-    if symbol is _CURRENT:
-        symbol = _symbol()
+    symbol = symbols.PLACEMENT_PROFILE  # nur Platz prüfen; eingeblendet wird je Projekt
     w, h = imaging.image_size(path)
     card["w"], card["h"] = w, h
     card["suggested_mode"] = imaging.suggest_mode(w, h)
@@ -232,13 +197,15 @@ def _refresh_card(card: dict, symbol=_CURRENT) -> dict:
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
     thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
-                watermark_box=thumb["watermark_box"], symbol_box=thumb["symbol_box"],
+                watermark_box=thumb["watermark_box"], watermark_parts=thumb["watermark_parts"],
+                symbol_box=thumb["symbol_box"],
+                symbol_ink=thumb["symbol_ink"], symbol_badge=thumb["symbol_badge"],
                 symbol_key=_symbol_key(symbol))
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
 
 
-def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
+def _build_card(name: str, data: bytes, opts: dict, digest: str, phash: str | None = None) -> dict:
     ext = Path(name).suffix.lower()
     if ext == ".jpeg":
         ext = ".jpg"
@@ -257,6 +224,7 @@ def _build_card(name: str, data: bytes, opts: dict, digest: str) -> dict:
         "watermark": opts.get("watermark") or _upload_default("watermark", "auto"),
         "rotation": 90 if (opts["auto_rotate"] and w > h) else 0,
         "created": time.time(),
+        "phash": phash or imaging.pixel_hash(data),
     }
     m = re.search(r"([A-Za-z0-9_\-]{25,})", Path(name).stem)
     if m:
@@ -288,14 +256,104 @@ def _apply_upload_opts_locked(card: dict, opts: dict) -> bool:
     return changed
 
 
-def _ingest(name: str, data: bytes, opts: dict, cards: dict) -> tuple[dict, bool]:
+def _by_phash(cards: dict) -> dict[str, str]:
+    """Pixel-Hash -> Karten-ID (älteste Karte gewinnt)."""
+    out: dict[str, str] = {}
+    for cid, c in sorted(cards.items(), key=lambda kv: kv[1].get("created", 0)):
+        if c.get("phash"):
+            out.setdefault(c["phash"], cid)
+    return out
+
+
+def _find_existing(data: bytes, cards: dict, by_hash: dict) -> tuple[str, str | None, str | None]:
+    """(Byte-Digest, Pixel-Hash, ID einer vorhandenen gleichen Karte oder None)."""
     digest = hashlib.sha1(data).hexdigest()[:16]
     if digest in cards:
-        _apply_upload_opts(cards[digest], opts)
-        return cards[digest], False
-    card = _build_card(name, data, opts, digest)
-    cards[digest] = card
-    return card, True
+        return digest, cards[digest].get("phash"), digest
+    try:
+        ph = imaging.pixel_hash(data)
+    except Exception:  # kein lesbares Bild -> Fehler kommt beim Aufbereiten
+        return digest, None, None
+    return digest, ph, by_hash.get(ph)
+
+
+def _drop_card_files(card: dict) -> None:
+    for p in (config.CARDS_DIR / card["file"], config.THUMBS_DIR / f"{card['id']}.jpg"):
+        p.unlink(missing_ok=True)
+
+
+def _add_alias(card: dict, name: str | None) -> None:
+    """Dateinamen eines bitgleichen Duplikats merken – z.B. für die Zuordnung beim
+    MPC-Fill-Import (Name / Drive-ID im Dateinamen)."""
+    name = Path(name or "").name
+    if name and name != card.get("original_name") and name not in card.setdefault("aliases", []):
+        card["aliases"] = (card["aliases"] + [name])[-20:]
+
+
+def _commit_cards(new: list[dict] = (), updated: list[dict] = (),
+                  aliases: list[tuple[str, str]] = ()) -> dict[str, str]:
+    """Neue/geänderte Karten in cards.json übernehmen – unter Sperre auf dem aktuellen
+    Stand der Datei, damit parallele Uploads einander nichts überschreiben. Eine neue Karte,
+    deren Pixel schon als andere Karte vorhanden sind, wird verworfen (ihr Dateiname bleibt
+    als Alias erhalten). ``aliases``: (Karten-ID, Dateiname) weiterer gleicher Dateien.
+    Gibt {neue ID: endgültige ID} zurück."""
+    mapping: dict[str, str] = {}
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        for c in updated:
+            if c["id"] in cards:
+                cards[c["id"]] = c
+        by_hash = _by_phash(cards)
+        for c in new:
+            if c["id"] in cards:          # dieselbe Datei kam parallel schon an
+                mapping[c["id"]] = c["id"]
+                continue
+            dup = by_hash.get(c.get("phash")) if c.get("phash") else None
+            if dup:
+                mapping[c["id"]] = dup
+                _add_alias(cards[dup], c.get("original_name"))
+                _drop_card_files(c)
+                continue
+            cards[c["id"]] = c
+            if c.get("phash"):
+                by_hash[c["phash"]] = c["id"]
+            mapping[c["id"]] = c["id"]
+        for cid, name in aliases:
+            target = cards.get(mapping.get(cid, cid))
+            if target:
+                _add_alias(target, name)
+        storage.save_cards(cards)
+    return mapping
+
+
+def _dedupe_library() -> dict:
+    """Bitgleiche Bilder (gleiche Pixel) zu einer Karte zusammenführen: die älteste bleibt,
+    Projekte zeigen danach auf sie, die übrigen Dateien werden gelöscht."""
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        todo = [c for c in cards.values() if not c.get("phash")]
+        if todo:
+            def ph(c):
+                try:
+                    return imaging.pixel_hash(config.CARDS_DIR / c["file"])
+                except Exception:
+                    return None
+            with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
+                for c, h in zip(todo, ex.map(ph, todo)):
+                    # unlesbare Datei: eindeutiger Platzhalter, damit sie nicht bei jedem Laden erneut geprüft wird
+                    c["phash"] = h or f"unreadable-{c['id']}"
+        by_hash = _by_phash(cards)
+        mapping = {cid: by_hash[c["phash"]] for cid, c in cards.items()
+                   if c.get("phash") and by_hash[c["phash"]] != cid}
+        for old, keep in mapping.items():
+            gone = cards.pop(old)
+            for name in [gone.get("original_name"), *gone.get("aliases", [])]:
+                _add_alias(cards[keep], name)
+            _drop_card_files(gone)
+        if todo or mapping:
+            storage.save_cards(cards)
+    slots = storage.replace_cards_in_projects(mapping)
+    return {"merged": len(mapping), "slots": slots}
 
 
 def _place(project: dict, ids: list[str]) -> int:
@@ -312,21 +370,28 @@ def _place(project: dict, ids: list[str]) -> int:
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
-    sk = _symbol_key(_symbol())
-    # neu analysieren: ältere Versionen und Vorschaubilder, deren Symbol nicht dem aktiven Profil entspricht
+    if any(not c.get("phash") for c in cards.values()):
+        _dedupe_library()  # Karten älterer Versionen: Pixel-Hash nachrüsten, Duplikate zusammenführen
+        cards = storage.get_cards()
+    sk = _symbol_key(symbols.PLACEMENT_PROFILE)
+    # neu analysieren: ältere Versionen und Vorschaubilder mit anderer Symbol-Prüfung (z.B. eingebranntes Symbol)
     missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
     if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
         with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
             list(ex.map(_refresh_card, missing))
-    if missing:
-        storage.save_cards(cards)
+        _commit_cards(updated=missing)
     return sorted((_card_public(c) for c in cards.values()), key=lambda c: c.get("created", 0))
+
+
+@app.post("/api/cards/dedupe")
+def dedupe_cards():
+    return _dedupe_library()
 
 
 @app.post("/api/cards/upload")
 def upload_cards(
     files: list[UploadFile] = File(...),
-    bleed_mode: str = Form("mpc"),
+    bleed_mode: str = Form("auto"),
     bleed_mm: float = Form(3.0),
     fill_corners: bool = Form(True),
     auto_rotate: bool = Form(True),
@@ -345,9 +410,16 @@ def upload_cards(
 
     pending: list[tuple[str, bytes]] = []
 
+    seen: set[str] = set()
+
     def handle(name: str, data: bytes):
-        if Path(name).suffix.lower() in config.IMAGE_EXTENSIONS:
-            pending.append((name, data))
+        if Path(name).suffix.lower() not in config.IMAGE_EXTENSIONS:
+            return
+        digest = hashlib.sha1(data).hexdigest()
+        if digest in seen:  # dieselbe Datei mehrfach im Upload (z.B. Ordner + ZIP)
+            return
+        seen.add(digest)
+        pending.append((name, data))
 
     for f in files:
         name = f.filename or "upload"
@@ -372,36 +444,44 @@ def upload_cards(
         else:
             handle(name, f.file.read())
     # Thumbnails & Analyse parallel auf allen Kernen
+    by_hash = _by_phash(cards)
+
     def work(item):
         name, data = item
-        digest = hashlib.sha1(data).hexdigest()[:16]
-        if digest in cards:
-            # vorhandenes Bild: neue Padding-Einstellungen übernehmen (statt still zu ignorieren)
-            try:
-                return name, digest, ("updated" if _apply_upload_opts(cards[digest], opts) else None), None
-            except Exception as e:
-                log.exception("Aktualisieren fehlgeschlagen: %s", name)
-                return name, digest, None, e
         try:
-            return name, digest, _build_card(name, data, opts, digest), None
+            digest, ph, same = _find_existing(data, cards, by_hash)
+            if same:
+                # vorhandenes (bitgleiches) Bild: neue Padding-Einstellungen übernehmen
+                return name, same, ("updated" if _apply_upload_opts(cards[same], opts) else None), None
+            return name, digest, _build_card(name, data, opts, digest, ph), None
         except Exception as e:
             log.exception("Upload fehlgeschlagen: %s", name)
-            return name, digest, None, e
+            return name, None, None, e
 
+    new_cards, touched = [], {}
+    results = []
     with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-        for name, digest, card, err in ex.map(work, pending):
+        for name, cid, card, err in ex.map(work, pending):
             if err:
                 errors.append(f"{Path(name).name}: {err}")
                 continue
-            if isinstance(card, dict) and digest not in cards:
-                cards[digest] = card
-                added.append(digest)
-            else:
-                existing.append(digest)
-                if card == "updated" and digest not in updated:
-                    updated.append(digest)
-            order.append(digest)
-    storage.save_cards(cards)
+            if isinstance(card, dict):
+                new_cards.append(card)
+            elif card == "updated":
+                touched[cid] = cards[cid]
+            results.append((cid, card, name))
+    mapping = _commit_cards(new=new_cards, updated=list(touched.values()),
+                            aliases=[(cid, name) for cid, card, name in results if not isinstance(card, dict)])
+    for cid, card, _name in results:
+        final = mapping.get(cid, cid)
+        if isinstance(card, dict) and final == cid and cid not in added:
+            added.append(cid)
+        elif not isinstance(card, dict) or final != cid:
+            if final not in existing and final not in added:
+                existing.append(final)
+            if card == "updated" and final not in updated:
+                updated.append(final)
+        order.append(final)
 
     placed = 0
     if project_id and quantity > 0 and order:
@@ -452,22 +532,22 @@ def _update_cards(ids: list[str], patch: dict) -> list[dict]:
         out.append(card)
     with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
         list(ex.map(_refresh_card, to_refresh))
-    storage.save_cards(cards)
+    _commit_cards(updated=out)
     return out
 
 
 @app.post("/api/cards/delete")
 def delete_cards(payload: dict = Body(...)):
-    cards = storage.get_cards()
-    removed_slots = 0
-    for cid in payload.get("ids", []):
-        card = cards.pop(cid, None)
-        if not card:
-            continue
-        for p in (config.CARDS_DIR / card["file"], config.THUMBS_DIR / f"{cid}.jpg"):
-            p.unlink(missing_ok=True)
-        removed_slots += storage.remove_card_from_projects(cid)
-    storage.save_cards(cards)
+    removed = []
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        for cid in payload.get("ids", []):
+            card = cards.pop(cid, None)
+            if card:
+                _drop_card_files(card)
+                removed.append(cid)
+        storage.save_cards(cards)
+    removed_slots = storage.replace_cards_in_projects({cid: None for cid in removed})
     return {"ok": True, "removed_slots": removed_slots}
 
 
@@ -478,8 +558,7 @@ def card_thumb(card_id: str):
         cards = storage.get_cards()
         if card_id not in cards:
             raise HTTPException(404)
-        _refresh_card(cards[card_id])
-        storage.save_cards(cards)
+        _commit_cards(updated=[_refresh_card(cards[card_id])])
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000"})
 
 
@@ -497,7 +576,7 @@ def _project_out(p: dict) -> dict:
     out = dict(p)
     out["layout"] = storage.effective_layout(p["layout"], s)
     out["geometry"] = _geometry(p["layout"], s)
-    mg = geometry(apply_spacing(p["layout"], "max"))
+    mg = geometry(apply_spacing(storage.profile_layout(p["layout"], s), "max"))
     out["max_gap"] = {"x": mg["gap_x"], "y": mg["gap_y"]}  # für die Anzeige im Umschalter
     return out
 
@@ -518,6 +597,7 @@ def create_project(payload: dict = Body(default={})):
         base = storage.get_project(src)
         p = storage.create_project(payload.get("name") or f"{base['name']} (Kopie)", base["layout"])
         p["pages"] = [list(pg) for pg in base["pages"]]
+        p["symbol"] = base["symbol"]
         p = storage.save_project(p)
     else:
         p = storage.create_project(payload.get("name") or "Neues Projekt")
@@ -536,6 +616,10 @@ def put_project(pid: str, payload: dict = Body(...)):
     p = storage.get_project(pid)
     if "name" in payload:
         p["name"] = str(payload["name"])[:200] or p["name"]
+    if "symbol" in payload:
+        if payload["symbol"] not in symbols.SELECTABLE:
+            raise ValueError("Unbekanntes Symbol")
+        p["symbol"] = payload["symbol"]
     if "layout" in payload:
         old_per = slots_per_page(storage.effective_layout(p["layout"]))
         p["layout"] = normalize_layout({**p["layout"], **payload["layout"]})
@@ -601,7 +685,8 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
     suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
-    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi, symbol=_symbol(s))
+    result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi,
+                                      symbol=symbols.project_symbol(p.get("symbol")))
     _cleanup_exports()
     return out, result, p
 
@@ -626,7 +711,7 @@ def project_print(pid: str, payload: dict = Body(default={})):
     opts = printer.apply_overrides(opts, payload.get("options"), pid=printer_id)
     if "PageSize" not in opts:
         raise RuntimeError(f"Der Drucker meldet keine passende Seitengröße für {config.PAPER_LABELS.get(lay['paper'], lay['paper'])}"
-                           f"{' (randlos)' if lay['borderless'] else ''}. Bitte im Druckdialog eine Seitengröße wählen.")
+                           f"{' (randlos)' if lay['borderless'] else ''}. Bitte im Reiter „Drucker“ unter Druckoptionen eine Seitengröße wählen.")
     # Bilder direkt auf die Rasterauflösung des Druckers bringen (hochwertiges Lanczos
     # statt Ghostscript-Abtastung, deutlich kleinere Druckdaten)
     dpi = printer.raster_dpi(opts.get("cupsPrintQuality"), pid=printer_id)
@@ -653,31 +738,53 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
     if download_missing:
         opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True,
                 "watermark": _upload_default("watermark", "auto")}
-        for e in entries:
-            if mapping.get(e["id"]):
-                continue
+        by_hash = _by_phash(cards)
+        todo = list({e["id"]: e for e in entries if e["id"] and not mapping.get(e["id"])}.values())
+
+        def fetch(e):
             try:
                 with tempfile.TemporaryDirectory() as td:
                     path = mpcfill.download_drive_image(e["id"], Path(td))
-                    name = f"{e['name'] or e['id']} ({e['id']}){path.suffix}"
-                    card, _ = _ingest(name, path.read_bytes(), opts, cards)
-                    card["drive_id"] = e["id"]
-                    mapping[e["id"]] = card["id"]
-                    downloaded.append(e["name"] or e["id"])
+                    data = path.read_bytes()
+                digest, ph, same = _find_existing(data, cards, by_hash)
+                if same:
+                    return e, same, None
+                name = f"{e['name'] or e['id']} ({e['id']}){path.suffix}"
+                card = _build_card(name, data, opts, digest, ph)
+                card["drive_id"] = e["id"]
+                return e, card["id"], card
             except Exception as ex:
                 log.warning("Download %s fehlgeschlagen: %s", e["id"], ex)
-        storage.save_cards(cards)
+                return e, None, None
+
+        new_cards = []
+        with ThreadPoolExecutor(max_workers=4) as ex:  # Google Drive mag keine Massenanfragen
+            for e, cid, card in ex.map(fetch, todo):
+                if not cid:
+                    continue
+                if card:
+                    new_cards.append(card)
+                mapping[e["id"]] = cid
+                downloaded.append(e["name"] or e["id"])
+        final = _commit_cards(new=new_cards)
+        mapping = {k: final.get(v, v) if v else v for k, v in mapping.items()}
     for e in entries:
         if not mapping.get(e["id"]):
             missing.append(e["name"] or e["id"])
 
-    # Reihenfolge nach MPC-Slots (Vorderseiten), danach die Rückseiten
+    # Reihenfolge nach MPC-Slots (Vorderseiten), danach die Rückseiten.
+    # Einträge ohne Slot-Angabe kommen hinter den höchsten belegten Slot.
     seq = []
     for section in (order["fronts"], [b for b in entries if b in order["backs"]]):
         slot_map = {}
         for e in section:
-            for s in e["slots"] or [len(slot_map)]:
-                slot_map[s] = mapping.get(e["id"])
+            for s in e["slots"]:
+                slot_map.setdefault(s, mapping.get(e["id"]))
+        nxt = max(slot_map, default=-1) + 1
+        for e in section:
+            if not e["slots"]:
+                slot_map[nxt] = mapping.get(e["id"])
+                nxt += 1
         seq.extend(slot_map[k] for k in sorted(slot_map))
     ids = [c for c in seq if c]
     if replace:
@@ -686,6 +793,137 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
     project = storage.save_project(project)
     return {"placed": len(ids), "missing": sorted(set(missing)), "downloaded": downloaded,
             "project": _project_out(project)}
+
+
+@app.post("/api/mpcfill/import")
+def mpcfill_import_start(file: UploadFile = File(...), bleed_mode: str = Form("mpc")):
+    """MPC-Fill-XML: alle Vorderseiten laden (Bibliothek oder Google Drive) und in ein neues
+    Projekt setzen – im Hintergrund, Fortschritt über ``GET /api/jobs/{id}``."""
+    order = mpcfill.parse_order(file.file.read())
+    seq = mpcfill.front_sequence(order)
+    if not seq:
+        raise ValueError("Die MPC-Fill-Bestellung enthält keine Vorderseiten.")
+    name = re.sub(r"\.xml$", "", Path(file.filename or "").name, flags=re.I).strip() or "MPC-Fill-Bestellung"
+    unique = list({e["id"] or f"#{i}": e for i, e in enumerate(order["fronts"])}.values())
+    jid = jobs.create("mpcfill", total=len(unique), name=name, downloaded=0, reused=0, failed=[],
+                      steps_total=len(unique), steps_done=0, phase="start")
+    if bleed_mode not in imaging.BLEED_MODES:
+        bleed_mode = "mpc"
+    threading.Thread(target=_mpc_import_job, args=(jid, name, seq, unique, bleed_mode),
+                     daemon=True, name=f"mpcfill-{jid}").start()
+    return {"job_id": jid, "total": len(unique), "name": name}
+
+
+def _mpc_label(e: dict) -> str:
+    """Anzeigename eines XML-Eintrags (ohne Dateiendung)."""
+    return Path(e["name"]).stem if e["name"] else (e["id"] or "?")
+
+
+def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bleed_mode: str) -> None:
+    """Fortschritt in Schritten: eine zu ladende Karte zählt 2 (geladen, aufbereitet), eine Karte
+    aus der Bibliothek 1. Jedes fertige Bild wird sofort gespeichert – auch bei Abbruch/Fehler."""
+    try:
+        cards = storage.get_cards()
+        mapping = mpcfill.match_cards([e for e in unique if e["id"]], cards)
+        reused = [e for e in unique if mapping.get(e["id"])]
+        todo = [e for e in unique if not mapping.get(e["id"])]
+        jobs.update(jid, steps_total=len(reused) + 2 * len(todo), phase="load")
+        opts = {"bleed_mode": bleed_mode, "bleed_mm": 3.0, "fill_corners": True, "auto_rotate": True,
+                "watermark": _upload_default("watermark", "auto")}
+        by_hash = _by_phash(cards)
+        restyle: dict[str, str] = {}   # Karten-ID -> Anzeigename; Bibliotheksbild bekommt MPC-Padding
+        for e in reused:
+            jobs.incr(jid, "reused")
+            cid = mapping[e["id"]]
+            if cards[cid].get("bleed_mode") != bleed_mode and cid not in restyle:
+                restyle[cid] = _mpc_label(e)
+            else:
+                jobs.incr(jid, "done")
+                jobs.incr(jid, "steps_done")
+
+        def restyle_one(cid: str):
+            try:
+                if jobs.cancelled(jid):
+                    return None
+                jobs.update(jid, current=f"Bereitet auf: {restyle[cid]}")
+                card = deepcopy(cards[cid])
+                _apply_upload_opts(card, {"bleed_mode": bleed_mode})
+                _commit_cards(updated=[card])
+                return card
+            except Exception as ex:  # noqa: BLE001 – Karte bleibt dann im bisherigen Format
+                log.warning("MPC-Fill: %s nicht umgestellt: %s", restyle[cid], ex)
+                return None
+            finally:
+                jobs.incr(jid, "done")
+                jobs.incr(jid, "steps_done")
+
+        def fetch(e):
+            label = _mpc_label(e)
+            steps = 0
+            try:
+                if jobs.cancelled(jid):
+                    return e, None
+                if not e["id"]:
+                    raise RuntimeError("keine Drive-ID in der XML")
+                jobs.update(jid, current=f"Lädt von Google Drive: {label}")
+                with tempfile.TemporaryDirectory() as td:
+                    path = mpcfill.download_drive_image(e["id"], Path(td))
+                    data = path.read_bytes()
+                jobs.incr(jid, "steps_done")
+                steps = 1
+                jobs.update(jid, current=f"Bereitet auf: {label}")
+                digest, ph, same = _find_existing(data, cards, by_hash)
+                if same:
+                    return e, same
+                card = _build_card(f"{label} ({e['id']}){path.suffix}", data, opts, digest, ph)
+                card["drive_id"] = e["id"]
+                return e, _commit_cards(new=[card]).get(card["id"], card["id"])  # sofort sichern
+            except Exception as ex:  # noqa: BLE001 – Fehler je Karte melden, Rest weiter laden
+                log.warning("MPC-Fill: %s (%s) nicht geladen: %s", label, e["id"], ex)
+                jobs.append(jid, "failed", {"name": label, "error": str(ex)})
+                return e, None
+            finally:
+                jobs.incr(jid, "steps_done", 2 - steps)
+                jobs.incr(jid, "done")
+
+        with ThreadPoolExecutor(max_workers=4) as ex:  # Google Drive mag keine Massenanfragen
+            list(ex.map(restyle_one, list(restyle)))
+            for e, cid in ex.map(fetch, todo):
+                if cid:
+                    mapping[e["id"]] = cid
+                    jobs.incr(jid, "downloaded")
+        if jobs.cancelled(jid):
+            jobs.update(jid, state="cancelled", current="")
+            return
+        jobs.update(jid, phase="project", current="Projekt wird angelegt …")
+        ids = [mapping.get(e["id"]) for e in seq]
+        missing = sorted({_mpc_label(e) for e, cid in zip(seq, ids) if not cid})
+        ids = [c for c in ids if c]
+        project = storage.create_project(name)
+        _place(project, ids)
+        project = storage.save_project(project)
+        j = jobs.get(jid) or {}
+        jobs.update(jid, state="done", current="", result={
+            "project_id": project["id"], "project_name": project["name"], "placed": len(ids),
+            "missing": missing, "downloaded": j.get("downloaded", 0), "reused": j.get("reused", 0)})
+    except Exception as ex:  # noqa: BLE001
+        log.exception("MPC-Fill-Import fehlgeschlagen")
+        jobs.update(jid, state="error", error=str(ex) or ex.__class__.__name__, current="")
+
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str):
+    j = jobs.get(jid)
+    if not j:
+        raise HTTPException(404, "Unbekannter Vorgang")
+    return j
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def job_cancel(jid: str):
+    if not jobs.cancel(jid):
+        raise HTTPException(404, "Unbekannter Vorgang")
+    return jobs.get(jid)
 
 
 @app.get("/api/exports/{name}")
@@ -739,11 +977,17 @@ def printer_setup(printer_id: str = Query("", alias="printer")):
 
 @app.post("/api/printer/options")
 def printer_options(payload: dict = Body(...)):
+    """Druckoptionen speichern: im aktiven Druckprofil, wenn es diesen Drucker nutzt."""
     s = storage.get_settings()
     pid = _pid(payload.get("printer"), s)
-    s["print"]["options_by_printer"][pid] = {k: str(v) for k, v in (payload.get("options") or {}).items()}
-    storage.save_settings(s)
-    return {"printer": pid, "effective": printer.effective_options(s["print"]["options_by_printer"][pid], pid=pid)}
+    opts = storage.clean_print_options(payload.get("options") or {})
+    act = storage.active_print_profile(s)
+    if config.MODES[act["mode"]] == pid:
+        act["options"] = opts
+    else:
+        s["print"]["options_by_printer"][pid] = opts
+    s = storage.save_settings(storage.sanitize(s))
+    return {"printer": pid, "effective": printer.effective_options(_print_opts(s, pid), pid=pid)}
 
 
 @app.get("/api/printer/jobs")
@@ -784,8 +1028,114 @@ def printer_cancel_all(printer_id: str = Query("", alias="printer")):
 
 
 # ---------------------------------------------------------------------------
+# Druckprofile (Drucker + Abstand + Papier + Kalibrierung + Bildqualität)
+# ---------------------------------------------------------------------------
+def _find_print_profile(s: dict, pp_id: str) -> dict:
+    p = next((x for x in s["print_profiles"] if x["id"] == pp_id), None)
+    if not p:
+        raise KeyError(pp_id)
+    return p
+
+
+def _calib_for(s: dict, printer: str, paper: str) -> str:
+    """Passendes Kalibrierprofil nach einem Druckerwechsel: zuerst eins für dieses Papier,
+    sonst das zuletzt aktive des Druckers, sonst unkalibriert."""
+    lay = PRESETS[paper]["layout"]
+    key = paper_key(lay)
+    own = [c for c in s["profiles"] if c["id"] != "default" and c.get("printer", "inkjet") == printer]
+    match = next((c for c in own if c.get("paper") == key), None)
+    if match:
+        return match["id"]
+    active = s["active_profile"].get(printer, "default")
+    return active if any(c["id"] == active for c in own) else "default"
+
+
+@app.post("/api/print-profiles")
+def print_profile_new(payload: dict = Body(default={})):
+    s = storage.get_settings()
+    base = _find_print_profile(s, payload.get("copy_from") or s["active_print_profile"])
+    p = {**deepcopy(base), "id": "pp-" + uuid.uuid4().hex[:8]}
+    p["name"] = str(payload.get("name") or "").strip()[:80] or f"{base['name']} (Kopie)"
+    s["print_profiles"].append(p)
+    s["active_print_profile"] = p["id"]
+    return storage.save_settings(storage.sanitize(s))
+
+
+@app.put("/api/print-profiles/{pp_id}")
+def print_profile_update(pp_id: str, payload: dict = Body(...)):
+    s = storage.get_settings()
+    p = _find_print_profile(s, pp_id)
+    if "name" in payload:
+        p["name"] = str(payload["name"]).strip()[:80] or p["name"]
+    if "spacing" in payload:
+        if payload["spacing"] not in SPACING_MODES:
+            raise ValueError("Unbekannter Abstand")
+        p["spacing"] = payload["spacing"]
+    if "paper" in payload:
+        if payload["paper"] not in PRESETS:
+            raise ValueError("Unbekanntes Papier")
+        p["paper"] = payload["paper"]
+    if "layout" in payload:
+        lay = payload["layout"]
+        if not isinstance(lay, dict) or set(lay) - set(storage.PROFILE_LAYOUT_KEYS):
+            raise ValueError("Unbekannte Layout-Einstellung im Druckprofil")
+        p["layout"] = storage.profile_layout_values({**p["layout"], **lay})
+    if "options" in payload:
+        if not isinstance(payload["options"], dict):
+            raise ValueError("Druckoptionen müssen ein Objekt sein")
+        p["options"] = storage.clean_print_options(payload["options"])
+    if "quality" in payload:
+        if payload["quality"] not in storage.QUALITIES:
+            raise ValueError("Unbekannte Bildqualität")
+        p["quality"] = payload["quality"]
+    if "mode" in payload:
+        if payload["mode"] not in config.MODES:
+            raise ValueError("Unbekannter Drucker")
+        if payload["mode"] != p["mode"]:
+            p["mode"] = payload["mode"]
+            if "options" not in payload:
+                p["options"] = {}  # Druckoptionen gehören zum anderen Drucker
+            if "calibration" not in payload:
+                p["calibration"] = _calib_for(s, config.MODES[p["mode"]], p["paper"])
+    if "calibration" in payload:
+        cal = next((c for c in s["profiles"] if c["id"] == payload["calibration"]), None)
+        if not cal:
+            raise KeyError(payload["calibration"])
+        if not _profile_belongs(cal, config.MODES[p["mode"]]):
+            raise ValueError(f"Das Kalibrierprofil „{cal['name']}“ gehört zu einem anderen Drucker")
+        p["calibration"] = cal["id"]
+    return storage.save_settings(storage.sanitize(s))
+
+
+@app.delete("/api/print-profiles/{pp_id}")
+def print_profile_delete(pp_id: str):
+    s = storage.get_settings()
+    _find_print_profile(s, pp_id)
+    if len(s["print_profiles"]) <= 1:
+        raise ValueError("Das letzte Druckprofil kann nicht gelöscht werden")
+    s["print_profiles"] = [p for p in s["print_profiles"] if p["id"] != pp_id]
+    return storage.save_settings(storage.sanitize(s))
+
+
+@app.post("/api/print-profiles/active")
+def print_profile_activate(payload: dict = Body(...)):
+    s = storage.get_settings()
+    s["active_print_profile"] = _find_print_profile(s, payload.get("id"))["id"]
+    return storage.save_settings(storage.sanitize(s))
+
+
+# ---------------------------------------------------------------------------
 # Kalibrierung
 # ---------------------------------------------------------------------------
+def _use_calibration(s: dict, pid: str, calib_id: str) -> None:
+    """Kalibrierprofil für den Drucker aktivieren – im aktiven Druckprofil, wenn es diesen
+    Drucker benutzt (sonst als zuletzt aktives Profil des Druckers gemerkt)."""
+    s["active_profile"][pid] = calib_id
+    act = storage.active_print_profile(s)
+    if config.MODES[act["mode"]] == pid:
+        act["calibration"] = calib_id
+
+
 def _profile_belongs(p: dict, pid: str) -> bool:
     return p["id"] == "default" or p.get("printer", "inkjet") == pid
 
@@ -814,8 +1164,8 @@ def calibration_new(payload: dict = Body(default={})):
     p["printer"] = pid
     s["profiles"].append(p)
     if payload.get("activate", True):
-        s["active_profile"][pid] = p["id"]
-    storage.save_settings(s)
+        _use_calibration(s, pid, p["id"])
+    storage.save_settings(storage.sanitize(s))
     return p
 
 
@@ -851,7 +1201,7 @@ def calibration_delete(prof_id: str):
     for pid, active in s["active_profile"].items():
         if active == prof_id:
             s["active_profile"][pid] = "default"
-    storage.save_settings(s)
+    storage.save_settings(storage.sanitize(s))  # Druckprofile mit diesem Profil -> unkalibriert
     return {"ok": True}
 
 
@@ -864,8 +1214,8 @@ def calibration_active(payload: dict = Body(...)):
         raise KeyError(payload.get("id"))
     if not _profile_belongs(prof, pid):
         raise ValueError(f"Das Profil „{prof['name']}“ gehört zu einem anderen Drucker")
-    s["active_profile"][pid] = prof["id"]
-    storage.save_settings(s)
+    _use_calibration(s, pid, prof["id"])
+    storage.save_settings(storage.sanitize(s))
     return {"printer": pid, "active": prof["id"]}
 
 

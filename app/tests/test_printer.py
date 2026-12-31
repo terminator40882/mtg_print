@@ -160,3 +160,16 @@ def test_gray_choice_variants():
     assert printer.gray_choice(ch("RGB", "FastGray")) == "FastGray"
     assert printer.gray_choice(ch("CMYK", "BlackOnly")) == "BlackOnly"
     assert printer.gray_choice(ch("RGB", "CMYK")) is None
+
+
+def test_saved_page_size_only_as_fallback(monkeypatch):
+    opts = _opts(["Stationery"])
+    monkeypatch.setattr(printer, "ppd_options", lambda pid="inkjet": opts)
+    monkeypatch.setattr(printer, "ppd_page_sizes", lambda pid="inkjet": SIZES)
+    # passende Größe gemeldet -> Layout gewinnt, gespeicherte wird ignoriert
+    assert printer.effective_options({"PageSize": "Letter"}, "A4")["PageSize"] == "A4"
+    # keine passende Größe (kein 13x18 randlos ohne 5x7) -> gespeicherte als Rückfall
+    no57 = [x for x in SIZES if not x["name"].startswith("5x7")]
+    monkeypatch.setattr(printer, "ppd_page_sizes", lambda pid="inkjet": no57)
+    assert "PageSize" not in printer.effective_options({}, "13x18", True)
+    assert printer.effective_options({"PageSize": "Letter"}, "13x18", True)["PageSize"] == "Letter"

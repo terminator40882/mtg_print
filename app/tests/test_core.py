@@ -287,7 +287,7 @@ def test_max_spacing_divides_paper_into_equal_fields():
 
 
 def test_narrow_spacing_bleed_and_gaps():
-    """Schmal: 0,4 mm Bleed, 1,6 mm weiß waagerecht zwischen den Bildern, 9,6 mm senkrecht."""
+    """Die Cutter: 0,4 mm Bleed, 1,6 mm weiß waagerecht zwischen den Bildern, 9,6 mm senkrecht."""
     g = layout.geometry(layout.apply_spacing({}, "narrow"))
     assert (g["gap_x"], g["gap_y"]) == (2.4, 9.6)
     assert (g["cols"], g["rows"]) == (3, 3)
@@ -312,7 +312,7 @@ def test_narrow_spacing_bleed_and_gaps():
 
 
 def test_narrow_spacing_rounds_bleed_corners(tmp_path):
-    """Schmal: Bild samt Bleed mit runden Ecken (Kartenradius 3 mm + 0,4 mm Bleed)."""
+    """Die Cutter: Bild samt Bleed mit runden Ecken (Kartenradius 3 mm + 0,4 mm Bleed)."""
     import pymupdf
 
     g = layout.geometry(layout.apply_spacing({}, "narrow"))

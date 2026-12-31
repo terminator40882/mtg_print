@@ -428,14 +428,14 @@ def recommended_options(opts: list[dict] | None = None, paper: str = "A4", borde
 
 def effective_options(saved: dict | None, paper: str = "A4", borderless: bool = False,
                       pid: str = DEFAULT) -> dict:
-    """Empfehlung + gespeicherte Vorlieben. Die Seitengröße kommt immer vom Layout."""
+    """Empfehlung + gespeicherte Vorlieben. Die Seitengröße kommt vom Layout (gespeicherte nur als Rückfall)."""
     opts = ppd_options(pid)
     rec = recommended_options(opts, paper, borderless, pid=pid)
     valid = {o["key"]: {c["value"] for c in o["choices"]} for o in opts}
     out = dict(rec)
     for k, v in (saved or {}).items():
-        if k == "PageSize":
-            continue
+        if k == "PageSize" and "PageSize" in rec:
+            continue  # Seitengröße kommt vom Layout; gespeicherte nur, wenn keine passende gemeldet wird
         if k in valid and v in valid[k]:
             out[k] = v
     return _force_mono(out, rec, pid)
