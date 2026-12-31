@@ -155,7 +155,7 @@ function cardNotes(c) {
   const n = [];
   if (c.synthetic_bleed && c.bleed_mode !== 'none') n.push({ cls: 'ok', text: 'Ohne Padding erkannt – künstlicher Bleed' });
   if (c.watermark_box) n.push({ cls: 'ok', text: 'Wasserzeichen geschwärzt' });
-  if (c.symbol_box && projectSymbol()) n.push({ cls: 'ok', text: 'Symbol eingesetzt' });
+  if (symPlace(c)) n.push({ cls: 'ok', text: 'Symbol eingesetzt' });
   return n;
 }
 
@@ -372,8 +372,16 @@ function setSide(side) {
   renderEditor();
 }
 
-// Symbol unten rechts: pro Projekt ("none" | "goblin"); Vorschau blendet es über das Kartenbild
+// Symbol unten rechts: pro Projekt (S.info.symbol_options); Vorschau blendet es über das Kartenbild
 const projectSymbol = () => (S.project && S.project.symbol && S.project.symbol !== 'none' ? S.project.symbol : null);
+// Platz und Farben des Projekt-Symbols auf dieser Karte ({box, ink, badge}) oder null. Karten, die
+// nach einem Update noch nicht neu analysiert sind, kennen nur den Platz des Goblins.
+function symPlace(card) {
+  const sym = projectSymbol();
+  if (!sym) return null;
+  if (card.symbol_places) return card.symbol_places[sym] || null;
+  return sym === 'goblin' && card.symbol_box ? { box: card.symbol_box, ink: card.symbol_ink, badge: card.symbol_badge } : null;
+}
 
 function renderSymbolPanel() {
   const cur = S.project.symbol || 'none';
@@ -451,9 +459,10 @@ function visRect(slot, card) {
 // Symbol unten rechts so einblenden, wie es gedruckt wird: hell oder schwarz, ggf. an einer Farbkante
 // zweigeteilt oder weiß auf schwarzer Ellipse. pw/ph: Größe des Kartenbilds in px.
 function symOverlayHTML(card, sym, pw, ph) {
-  const sb = sym && card.symbol_box;
-  if (!sb) return '';
-  const ink = card.symbol_ink || { left: 'light', right: 'light', split: null };
+  const place = symPlace(card);
+  if (!place) return '';
+  const sb = place.box;
+  const ink = place.ink || { left: 'light', right: 'light', split: null };
   const pct = (b) => `left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%`;
   const src = (i) => `/api/symbols/${sym}/preview.png?height=48&transparent=1&ink=${i}`;
   const s = ink.split;
@@ -467,7 +476,7 @@ function symOverlayHTML(card, sym, pw, ph) {
   const turned = rot === 90 || rot === 270;
   const iw = turned ? bh : bw, ih = turned ? bw : bh;
   const inner = `<div class="sym-in" style="width:${iw}px;height:${ih}px;left:${(bw - iw) / 2}px;top:${(bh - ih) / 2}px${rot ? `;transform:rotate(${rot}deg)` : ''}">${imgs}</div>`;
-  const badge = card.symbol_badge ? `<div class="sym-badge" style="${pct(card.symbol_badge)}"></div>` : '';
+  const badge = place.badge ? `<div class="sym-badge" style="${pct(place.badge)}"></div>` : '';
   return `${badge}<div class="sym-ov" style="${pct(sb)}">${inner}</div>`;
 }
 
@@ -936,7 +945,7 @@ function openCardDetail(id) {
       <label>Wasserzeichen</label><select id="cd-wm">${Object.entries(S.info.watermark_modes).map(([k, v]) => `<option value="${k}" ${k === (c.watermark || 'auto') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <div class="note">Schrift/Logos im schwarzen Rand unten rechts (z.B. „mpcautofill.com“, „Playtest Card – Not For Sale“).
         ${c.watermark_box ? '<b>Erkannt und geschwärzt</b> (rot markiert).' : (c.watermark === 'off' ? 'Aus.' : 'Nichts erkannt.')}
-        ${c.symbol_box && projectSymbol() ? ' Symbol eingesetzt (grün markiert).' : ''}</div>
+        ${symPlace(c) ? ' Symbol eingesetzt (grün markiert).' : ''}</div>
       <div class="full muted" style="font-size:12px;line-height:1.6">
         ${c.w} × ${c.h} px · effektiv <b>${c.dpi} DPI</b> · Die gestrichelte Linie zeigt die spätere Schnittkante.</div>
       <details class="adv full"><summary>Details</summary><div class="muted" style="font-size:12px;line-height:1.6">
@@ -958,8 +967,8 @@ function openCardDetail(id) {
         Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
         $('#cd-prev', bg).appendChild(m);
       }
-      if (c.symbol_box && projectSymbol()) {
-        const [x0, y0, x1, y1] = c.symbol_box;
+      if (symPlace(c)) {
+        const [x0, y0, x1, y1] = symPlace(c).box;
         const m = document.createElement('div');
         m.className = 'wm-box sym-box';
         Object.assign(m.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });

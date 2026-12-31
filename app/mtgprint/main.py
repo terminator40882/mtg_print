@@ -123,9 +123,9 @@ def patch_settings(patch: dict = Body(...)):
 # ---------------------------------------------------------------------------
 # Symbol unten rechts (pro Projekt: symbols.SELECTABLE)
 # ---------------------------------------------------------------------------
-def _symbol_key(symbol: dict | None) -> str:
+def _symbol_key() -> str:
     """Kennung der Symbol-Prüfung, mit der eine Vorschau erzeugt wurde (Vorschau ohne Symbol)."""
-    return json.dumps([symbols.cache_key(symbol), "overlay"])
+    return json.dumps([*(symbols.cache_key(p) for p in symbols.PLACEMENT_PROFILES.values()), "overlay"])
 
 
 @app.get("/api/symbols/{profile_id}/preview.png")
@@ -187,7 +187,6 @@ def _set_detection(card: dict, w: int, h: int) -> None:
 
 def _refresh_card(card: dict) -> dict:
     path = config.CARDS_DIR / card["file"]
-    symbol = symbols.PLACEMENT_PROFILE  # nur Platz prüfen; eingeblendet wird je Projekt
     w, h = imaging.image_size(path)
     card["w"], card["h"] = w, h
     card["suggested_mode"] = imaging.suggest_mode(w, h)
@@ -195,12 +194,11 @@ def _refresh_card(card: dict) -> dict:
     # Bleed, den das Seitenverhältnis dieses Bildes nahelegt (mm pro Seite) – zur Kontrolle
     _set_detection(card, rw, rh)
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
-    thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
+    thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg",
+                                   places=symbols.PLACEMENT_PROFILES)  # nur Platz prüfen; eingeblendet wird je Projekt
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
                 watermark_box=thumb["watermark_box"], watermark_parts=thumb["watermark_parts"],
-                symbol_box=thumb["symbol_box"],
-                symbol_ink=thumb["symbol_ink"], symbol_badge=thumb["symbol_badge"],
-                symbol_key=_symbol_key(symbol))
+                symbol_places=thumb["symbol_places"], symbol_key=_symbol_key())
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
 
@@ -385,7 +383,7 @@ _refresh = {"running": False, "done": 0, "total": 0, "failed": []}
 
 def _stale_cards() -> list[dict]:
     """Zu analysieren: Karten älterer Versionen und Vorschaubilder mit anderer Symbol-Prüfung."""
-    sk = _symbol_key(symbols.PLACEMENT_PROFILE)
+    sk = _symbol_key()
     return [c for c in storage.get_cards().values() if c["id"] not in _refresh["failed"]
             and (c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk)]
 

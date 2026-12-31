@@ -228,7 +228,7 @@ Geprüft an mehreren hundert MPC-Fill-Bildern verschiedener Ersteller (Kreaturen
 
 Unten rechts im Kartenrand kann ein **kleines Symbol** stehen, z.B. dort, wo ein Wasserzeichen
 geschwärzt wurde. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten
-rechts*): zurzeit **Nichts** oder **Goblin** (klassischer Goblinkopf). Es gilt für Vorschau, PDF
+rechts*): **Nichts**, **Goblin** (klassischer Goblinkopf) oder **Totenkopf**. Es gilt für Vorschau, PDF
 und Druck dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der
 Bibliothek bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
 
@@ -256,7 +256,7 @@ entscheiden):
 | **Unruhig** auf dem ganzen Streifen (Bild, Verlauf, zu viele Farben) | **weiß auf einer kleinen schwarzen Ellipse**, an der Stelle, an der es am wenigsten Kanten (Schrift, Rahmen) verdeckt. Die Ellipse ist die kleinste, die das Symbol umschließt, und hat zu den äußersten Punkten (beim Goblin Ohrspitzen und Kinn) überall denselben Abstand (0,25 mm) |
 
 - Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert, wenn das Projekt eins hat.
-- Weitere Motive (36 Goblin-Designs in 9 Stilen, Totenkopf, Drache, Flamme, Krone) liegen weiterhin
+- Weitere Motive (36 Goblin-Designs in 9 Stilen, Drache, Flamme, Krone) liegen weiterhin
   in `app/mtgprint/symbols.py` bzw. `app/mtgprint/symbol_designs/`, sind aber nicht auswählbar.
   Freischalten: Schlüssel in `symbols.SELECTABLE` ergänzen. Vorschau und Prüfung eines Design-Stils:
   `python tools/render_symbol_designs.py mtgprint/symbol_designs/style_<name>.py vorschau.png` (im Ordner `app/`).
@@ -346,7 +346,7 @@ wenn Schnittmarken gedruckt werden.
 belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
 Option „Auswahl“ automatisch).
 
-**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin). Alle übrigen
+**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin / Totenkopf). Alle übrigen
 Layoutwerte kommen aus dem aktiven Druckprofil (Reiter *Drucker*) und gelten für alle Projekte.
 Bestehende Installationen übernehmen sie einmalig aus dem zuletzt geöffneten Projekt.
 
