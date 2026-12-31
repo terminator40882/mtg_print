@@ -28,6 +28,7 @@ DEFAULT_LAYOUT = {
     "outer_bleed": 3.0,    # wie weit das Bild an den Außenkanten über die Schnittlinie reicht
     "offset_x": 0.0,       # bewusste Verschiebung des Rasters (zusätzlich zur Kalibrierung)
     "offset_y": 0.0,
+    "back_shift_x": 0.6,   # Rückseitendruck: alle Rückseiten so weit nach rechts (negativ: links), 0,1-mm-Schritte
     "min_margin": 4.0,     # Mindestrand für die automatische Spalten/Zeilen-Berechnung
     "cut_marks": True,
     "cut_mark_len": 0.0,   # 0 = bis zum Blattrand
@@ -44,7 +45,7 @@ LIMITS = {
     "gap": (0.0, 20.0), "gap_y": (-1.0, 30.0), "bleed_limit": (-1.0, 10.0),
     "grid_shift_y": (-30.0, 30.0), "corner_radius": (0.0, 10.0),
     "outer_bleed": (0.0, 10.0), "offset_x": (-30.0, 30.0),
-    "offset_y": (-30.0, 30.0), "min_margin": (0.0, 30.0), "cut_mark_len": (0.0, 50.0),
+    "offset_y": (-30.0, 30.0), "back_shift_x": (-10.0, 10.0), "min_margin": (0.0, 30.0), "cut_mark_len": (0.0, 50.0),
     "cut_mark_width": (0.05, 2.0), "cut_mark_gap": (0.0, 10.0), "synthetic_bleed": (0.0, 6.0),
 }
 
@@ -69,6 +70,8 @@ def normalize_layout(data: dict | None) -> dict:
         if key in LIMITS:
             lo, hi = LIMITS[key]
             value = type(default)(min(max(value, lo), hi))
+            if key == "back_shift_x":
+                value = round(value, 1)
         out[key] = value
     if out["paper"] not in config.PAPER_SIZES_MM:
         out["paper"] = "A4"
@@ -207,6 +210,52 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
         "margins": margins,
         "fits": fits,
     }
+
+
+def mirror_geometry(geo: dict, shift_x: float = 0.0) -> dict:
+    """Seite für den Rückseitendruck: links <-> rechts gespiegelt, oben/unten bleibt gleich.
+    ``shift_x``: danach alles um so viele mm nach rechts (auf der Rückseite gesehen) schieben.
+
+    Das Blatt wird wie eine Buchseite über die senkrechte Achse gewendet. Die Reihenfolge der
+    Slots bleibt (Slot i = Rückseite von Slot i der Vorderseite), nur ihre Position wechselt.
+    """
+    out = deepcopy(geo)
+    pw = geo["page_w"]
+    for s in out["slots"]:
+        s["x"] = pw - s["x"] - s["w"] + shift_x
+        s["col"] = geo["cols"] - 1 - s["col"]
+        s["bleed"]["l"], s["bleed"]["r"] = s["bleed"]["r"], s["bleed"]["l"]
+        s["back"] = True  # quer liegende Karten: andersherum drehen, damit oben auf oben liegt
+    g, m = out["grid"], out["margins"]
+    g["x"] = pw - g["x"] - g["w"] + shift_x
+    m["l"], m["r"] = m["r"] + shift_x, m["l"] - shift_x
+    out["cuts_x"] = sorted(round(pw - x + shift_x, 4) for x in geo["cuts_x"])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Slots: "<Karten-ID>" oder "<Karten-ID>|<Karten-ID der eigenen Rückseite>" (doppelseitige Karte).
+# Ohne zweiten Teil hat die Karte die Standard-Rückseite. Weil beides in einem Wert steckt, bleibt
+# die Rückseite beim Verschieben, Kopieren, Sortieren und Umbrechen immer bei ihrer Karte.
+# ---------------------------------------------------------------------------
+SLOT_SEP = "|"
+
+
+def split_slot(slot: str | None) -> tuple[str | None, str | None]:
+    """(Vorderseite, eigene Rückseite oder None)"""
+    front, _, back = (slot or "").partition(SLOT_SEP)
+    return front or None, (back or None) if front else None
+
+
+def join_slot(front: str | None, back: str | None = None) -> str | None:
+    if not front:
+        return None
+    return f"{front}{SLOT_SEP}{back}" if back else front
+
+
+def double_sided_first(slots: list[str | None]) -> list[str]:
+    """Karten mit eigener Rückseite nach vorne, sonst gleiche Reihenfolge; Lücken entfallen."""
+    return sorted((s for s in slots if s), key=lambda s: split_slot(s)[1] is None)
 
 
 def reflow(pages: list[list], per_page: int) -> list[list]:

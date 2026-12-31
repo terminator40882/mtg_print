@@ -65,7 +65,7 @@ def test_mode_switch_changes_profile_printer_and_pdf_paper():
         pp = c.get("/api/settings").json()["active_print_profile"]
         c.put(f"/api/print-profiles/{pp}", json={"paper": "13x18-borderless", "mode": "foil"})
         assert c.get("/api/calibration").json()["printer"] == "laser"
-        r = c.post(f"/api/projects/{pid}/pdf", json={}).json()
+        r = c.post(f"/api/projects/{pid}/pdf", json={"include_empty": True}).json()   # Projekt ohne Karten
         doc = fitz.open(stream=c.get(r["url"]).content, filetype="pdf")
         w, h = doc[0].rect.width / 72 * 25.4, doc[0].rect.height / 72 * 25.4
         assert abs(w - 127.0) < 0.5 and abs(h - 177.8) < 0.5

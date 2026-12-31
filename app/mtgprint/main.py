@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, calibration, config, imaging, jobs, mpcfill, pdfgen, printer, storage, symbol_place, symbols
-from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
+from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, double_sided_first, geometry, join_slot, normalize_layout, paper_key, reflow, slots_per_page, split_slot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("mtgprint")
@@ -123,9 +123,9 @@ def patch_settings(patch: dict = Body(...)):
 # ---------------------------------------------------------------------------
 # Symbol unten rechts (pro Projekt: symbols.SELECTABLE)
 # ---------------------------------------------------------------------------
-def _symbol_key(symbol: dict | None) -> str:
+def _symbol_key() -> str:
     """Kennung der Symbol-Prüfung, mit der eine Vorschau erzeugt wurde (Vorschau ohne Symbol)."""
-    return json.dumps([symbols.cache_key(symbol), "overlay"])
+    return json.dumps([*(symbols.cache_key(p) for p in symbols.PLACEMENT_PROFILES.values()), "overlay"])
 
 
 @app.get("/api/symbols/{profile_id}/preview.png")
@@ -187,7 +187,6 @@ def _set_detection(card: dict, w: int, h: int) -> None:
 
 def _refresh_card(card: dict) -> dict:
     path = config.CARDS_DIR / card["file"]
-    symbol = symbols.PLACEMENT_PROFILE  # nur Platz prüfen; eingeblendet wird je Projekt
     w, h = imaging.image_size(path)
     card["w"], card["h"] = w, h
     card["suggested_mode"] = imaging.suggest_mode(w, h)
@@ -195,12 +194,11 @@ def _refresh_card(card: dict) -> dict:
     # Bleed, den das Seitenverhältnis dieses Bildes nahelegt (mm pro Seite) – zur Kontrolle
     _set_detection(card, rw, rh)
     card["dpi"] = round(imaging.effective_dpi(w, h, card))
-    thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg", symbol=symbol)
+    thumb = imaging.make_thumbnail(path, card, config.THUMBS_DIR / f"{card['id']}.jpg",
+                                   places=symbols.PLACEMENT_PROFILES)  # nur Platz prüfen; eingeblendet wird je Projekt
     card.update(fx=thumb["fx"], fy=thumb["fy"], synthetic_bleed=thumb["synthetic"],
                 watermark_box=thumb["watermark_box"], watermark_parts=thumb["watermark_parts"],
-                symbol_box=thumb["symbol_box"],
-                symbol_ink=thumb["symbol_ink"], symbol_badge=thumb["symbol_badge"],
-                symbol_key=_symbol_key(symbol))
+                symbol_places=thumb["symbol_places"], symbol_key=_symbol_key())
     card["thumb_v"] = int(card.get("thumb_v", 0)) + 1
     return card
 
@@ -332,16 +330,19 @@ def _dedupe_library() -> dict:
     with storage.cards_lock:
         cards = storage.get_cards()
         todo = [c for c in cards.values() if not c.get("phash")]
-        if todo:
-            def ph(c):
-                try:
-                    return imaging.pixel_hash(config.CARDS_DIR / c["file"])
-                except Exception:
-                    return None
-            with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-                for c, h in zip(todo, ex.map(ph, todo)):
+
+        def ph(c):
+            try:
+                return imaging.pixel_hash(config.CARDS_DIR / c["file"])
+            except Exception:
+                return None
+        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
+            for i in range(0, len(todo), REFRESH_BATCH):
+                batch = todo[i:i + REFRESH_BATCH]
+                for c, h in zip(batch, ex.map(ph, batch)):
                     # unlesbare Datei: eindeutiger Platzhalter, damit sie nicht bei jedem Laden erneut geprüft wird
                     c["phash"] = h or f"unreadable-{c['id']}"
+                storage.save_cards(cards)  # Zwischenstand sichern
         by_hash = _by_phash(cards)
         mapping = {cid: by_hash[c["phash"]] for cid, c in cards.items()
                    if c.get("phash") and by_hash[c["phash"]] != cid}
@@ -350,7 +351,7 @@ def _dedupe_library() -> dict:
             for name in [gone.get("original_name"), *gone.get("aliases", [])]:
                 _add_alias(cards[keep], name)
             _drop_card_files(gone)
-        if todo or mapping:
+        if mapping:
             storage.save_cards(cards)
     slots = storage.replace_cards_in_projects(mapping)
     return {"merged": len(mapping), "slots": slots}
@@ -367,19 +368,130 @@ def _place(project: dict, ids: list[str]) -> int:
     return len(ids)
 
 
+# ---------------------------------------------------------------------------
+# Karten aus älteren Versionen nachrüsten (Analyse + Vorschaubild): höchstens ein Lauf gleichzeitig,
+# im Hintergrund, ein Bild nach dem anderen, Zwischenstand alle REFRESH_BATCH Karten gespeichert.
+# ---------------------------------------------------------------------------
+REFRESH_BATCH = 10
+REFRESH_WAIT_S = 2.0       # so lange wartet die Kartenliste auf einen kurzen Lauf
+CARD_INPUTS = ("bleed_mode", "bleed_mm", "fill_corners", "rotation", "bleed_fill", "watermark")
+_refresh_lock = threading.Lock()
+_refresh_idle = threading.Event()
+_refresh_idle.set()
+_refresh = {"running": False, "done": 0, "total": 0, "failed": []}
+
+
+def _derive_symbols(card: dict) -> bool:
+    """Neue Symbole: Platz aus dem eines schon geprüften ableiten (``symbol_place.derive``), ohne das
+    Bild zu öffnen. True, wenn danach alle wählbaren Symbole bekannt sind."""
+    try:
+        *keys, kind = json.loads(card.get("symbol_key") or "[null]")
+    except ValueError:
+        return False
+    if card.get("detect_v") != DETECT_V or kind != "overlay" or "fx" not in card:
+        return False
+    old = card.get("symbol_places")
+    if old is None:  # Karten bis Version mit nur einem Symbol
+        old = {"goblin": card.get("symbol_box") and {"box": card["symbol_box"], "ink": card["symbol_ink"],
+                                                     "badge": card.get("symbol_badge")}}
+    profiles = symbols.PLACEMENT_PROFILES
+    known = {k: old[k] for k, p in profiles.items() if k in old and symbols.cache_key(p) in keys}
+    places = {}
+    for k, p in profiles.items():
+        if k in known:
+            places[k] = known[k]
+            continue
+        places[k] = next(filter(None, (symbol_place.derive(v, profiles[n], p, card) for n, v in known.items())), None)
+        if places[k] is None:
+            return False
+    card.update(symbol_places=places, symbol_key=_symbol_key())
+    return True
+
+
+def _derive_all_symbols() -> None:
+    sk = _symbol_key()
+    if all(c.get("symbol_key") == sk for c in storage.get_cards().values()):
+        return
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        if sum(_derive_symbols(c) for c in cards.values() if c.get("symbol_key") != sk):
+            storage.save_cards(cards)
+
+
+def _stale_cards() -> list[dict]:
+    """Zu analysieren: Karten älterer Versionen und Vorschaubilder mit anderer Symbol-Prüfung."""
+    sk = _symbol_key()
+    return [c for c in storage.get_cards().values() if c["id"] not in _refresh["failed"]
+            and (c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk)]
+
+
+def _commit_refreshed(done: list[dict]) -> None:
+    """Analyse übernehmen, ohne inzwischen geänderte Karten zu überschreiben."""
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        for c in done:
+            cur = cards.get(c["id"])
+            if not cur:
+                continue
+            if any(cur.get(k) != c.get(k) for k in CARD_INPUTS):
+                cur["detect_v"] = 0  # Bild-Einstellungen während der Analyse geändert: noch einmal
+            else:
+                cur.update({k: v for k, v in c.items() if k not in ("name", "aliases", "phash", "drive_id")})
+        storage.save_cards(cards)
+
+
+def _refresh_job() -> None:
+    try:
+        while True:
+            todo = _stale_cards()
+            if not todo:
+                return
+            _refresh["total"] = _refresh["done"] + len(todo)
+            batch = []
+            for card in todo[:REFRESH_BATCH]:
+                try:
+                    batch.append(_refresh_card(card))
+                except Exception as ex:  # noqa: BLE001 – defekte Datei: überspringen, Rest weiter
+                    log.warning("Karte %s nicht analysiert: %s", card.get("name"), ex)
+                    _refresh["failed"].append(card["id"])
+                _refresh["done"] += 1
+            _commit_refreshed(batch)
+    except Exception:  # noqa: BLE001
+        log.exception("Nachrüsten der Karten abgebrochen")
+    finally:
+        with _refresh_lock:
+            _refresh["running"] = False
+            _refresh_idle.set()
+
+
+def _start_refresh() -> None:
+    with _refresh_lock:
+        if _refresh["running"]:
+            return
+        todo = _stale_cards()
+        if not todo:
+            return
+        _refresh.update(running=True, done=0, total=len(todo))
+        _refresh_idle.clear()
+        threading.Thread(target=_refresh_job, daemon=True, name="card-refresh").start()
+
+
+@app.get("/api/cards/refresh")
+def refresh_status():
+    """Fortschritt des Nachrüstens nach einem Update."""
+    return {"running": _refresh["running"], "done": _refresh["done"], "total": _refresh["total"],
+            "failed": len(_refresh["failed"])}
+
+
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
     if any(not c.get("phash") for c in cards.values()):
         _dedupe_library()  # Karten älterer Versionen: Pixel-Hash nachrüsten, Duplikate zusammenführen
-        cards = storage.get_cards()
-    sk = _symbol_key(symbols.PLACEMENT_PROFILE)
-    # neu analysieren: ältere Versionen und Vorschaubilder mit anderer Symbol-Prüfung (z.B. eingebranntes Symbol)
-    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
-    if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
-        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-            list(ex.map(_refresh_card, missing))
-        _commit_cards(updated=missing)
+    _derive_all_symbols()
+    _start_refresh()
+    _refresh_idle.wait(REFRESH_WAIT_S)  # wenige Karten: gleich fertig; viele: Liste mit bisherigem Stand
+    cards = storage.get_cards()
     return sorted((_card_public(c) for c in cards.values()), key=lambda c: c.get("created", 0))
 
 
@@ -630,7 +742,8 @@ def put_project(pid: str, payload: dict = Body(...)):
         cards = storage.get_cards()
         pages = []
         for page in payload["pages"]:
-            pages.append([s if (s and s in cards) else None for s in page])
+            sides = [split_slot(s) for s in page]
+            pages.append([join_slot(f, b if b in cards else None) if f in cards else None for f, b in sides])
         p["pages"] = pages
     return _project_out(storage.save_project(p))
 
@@ -674,19 +787,33 @@ def _cleanup_exports(keep: int = 40):
 
 def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tuple[Path, dict, dict]:
     p = storage.get_project(pid)
+    side = payload.get("side") or "front"
+    if side not in ("front", "back"):
+        raise ValueError("Unbekannte Blattseite")
     pages = parse_pages(payload.get("pages"), len(p["pages"]))
+    cards = storage.get_cards()
+    # Seiten ohne Bild weglassen (Vorderseiten: außer mit ``include_empty``); Rückseiten: Blätter ohne
+    # eigene Rückseite müssen nie noch einmal durch den Drucker
+    missing = {i for n in pages for s in p["pages"][n] if (i := split_slot(s)[side == "back"]) and i not in cards}
+    if side == "back" or not payload.get("include_empty"):
+        pages = [i for i in pages if any(split_slot(s)[side == "back"] in cards for s in p["pages"][i])]
+        if not pages:
+            raise ValueError("Die ausgewählten Seiten enthalten keine Karten"
+                             + (" mit eigener Rückseite" if side == "back" else ""))
     s = storage.get_settings()
     printer_id = _pid(payload.get("printer"), s)
     profile = None
     if payload.get("calibrated", True):
         profile = storage.get_profile(payload.get("profile_id"), printer_id)
-    cards = storage.get_cards()
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
+    suffix = "_Rueckseiten" if side == "back" else ""
+    suffix += "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
     result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi,
-                                      symbol=symbols.project_symbol(p.get("symbol")))
+                                      symbol=symbols.project_symbol(p.get("symbol")), side=side)
+    result["sheets"] = [i + 1 for i in pages]
+    result["missing"] = sorted(missing | set(result["missing"]))  # auch von weggelassenen Seiten
     _cleanup_exports()
     return out, result, p
 
@@ -718,7 +845,8 @@ def project_print(pid: str, payload: dict = Body(default={})):
     out, result, p = _render_project(pid, {**payload, "printer": printer_id}, max_dpi=dpi)
     if result["cards"] == 0:
         raise ValueError("Die ausgewählten Seiten enthalten keine Karten")
-    job = printer.print_pdf(out, opts, payload.get("copies", 1), title=p["name"], pid=printer_id)
+    title = p["name"] + (" (Rückseiten)" if payload.get("side") == "back" else "")
+    job = printer.print_pdf(out, opts, payload.get("copies", 1), title=title, pid=printer_id)
     return {**result, "job": job, "options": opts, "printer": printer_id, "printer_label": label,
             "url": f"/api/exports/{out.name}"}
 
@@ -797,14 +925,19 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
 
 @app.post("/api/mpcfill/import")
 def mpcfill_import_start(file: UploadFile = File(...), bleed_mode: str = Form("mpc")):
-    """MPC-Fill-XML: alle Vorderseiten laden (Bibliothek oder Google Drive) und in ein neues
-    Projekt setzen – im Hintergrund, Fortschritt über ``GET /api/jobs/{id}``."""
+    """MPC-Fill-XML: alle Vorderseiten und die eigenen Rückseiten doppelseitiger Karten laden
+    (Bibliothek oder Google Drive) und in ein neues Projekt setzen, doppelseitige zuerst – im
+    Hintergrund, Fortschritt über ``GET /api/jobs/{id}``."""
     order = mpcfill.parse_order(file.file.read())
-    seq = mpcfill.front_sequence(order)
+    seq = mpcfill.card_sequence(order)
     if not seq:
         raise ValueError("Die MPC-Fill-Bestellung enthält keine Vorderseiten.")
     name = re.sub(r"\.xml$", "", Path(file.filename or "").name, flags=re.I).strip() or "MPC-Fill-Bestellung"
-    unique = list({e["id"] or f"#{i}": e for i, e in enumerate(order["fronts"])}.values())
+    backs = [{**e, "back": True} for e in mpcfill.own_backs(order)]
+    unique: dict[str, dict] = {}
+    for i, e in enumerate(order["fronts"] + backs):
+        unique.setdefault(e["id"] or f"#{i}", e)
+    unique = list(unique.values())
     jid = jobs.create("mpcfill", total=len(unique), name=name, downloaded=0, reused=0, failed=[],
                       steps_total=len(unique), steps_done=0, phase="start")
     if bleed_mode not in imaging.BLEED_MODES:
@@ -819,12 +952,19 @@ def _mpc_label(e: dict) -> str:
     return Path(e["name"]).stem if e["name"] else (e["id"] or "?")
 
 
-def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bleed_mode: str) -> None:
+def _mpc_side_label(e: dict, back: bool) -> str:
+    return _mpc_label(e) + (" (Rückseite)" if back else "")
+
+
+def _mpc_import_job(jid: str, name: str, seq: list[tuple[dict, dict | None]], unique: list[dict], bleed_mode: str) -> None:
     """Fortschritt in Schritten: eine zu ladende Karte zählt 2 (geladen, aufbereitet), eine Karte
     aus der Bibliothek 1. Jedes fertige Bild wird sofort gespeichert – auch bei Abbruch/Fehler."""
     try:
         cards = storage.get_cards()
         mapping = mpcfill.match_cards([e for e in unique if e["id"]], cards)
+        for front, back in seq:  # Vorder- und Rückseite heißen gleich: nicht über den Namen verwechseln
+            if back and back["id"] != front["id"] and mapping.get(back["id"]) == mapping.get(front["id"]):
+                mapping[back["id"]] = None
         reused = [e for e in unique if mapping.get(e["id"])]
         todo = [e for e in unique if not mapping.get(e["id"])]
         jobs.update(jid, steps_total=len(reused) + 2 * len(todo), phase="load")
@@ -880,7 +1020,7 @@ def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bl
                 return e, _commit_cards(new=[card]).get(card["id"], card["id"])  # sofort sichern
             except Exception as ex:  # noqa: BLE001 – Fehler je Karte melden, Rest weiter laden
                 log.warning("MPC-Fill: %s (%s) nicht geladen: %s", label, e["id"], ex)
-                jobs.append(jid, "failed", {"name": label, "error": str(ex)})
+                jobs.append(jid, "failed", {"name": _mpc_side_label(e, bool(e.get("back"))), "error": str(ex)})
                 return e, None
             finally:
                 jobs.incr(jid, "steps_done", 2 - steps)
@@ -896,15 +1036,23 @@ def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bl
             jobs.update(jid, state="cancelled", current="")
             return
         jobs.update(jid, phase="project", current="Projekt wird angelegt …")
-        ids = [mapping.get(e["id"]) for e in seq]
-        missing = sorted({_mpc_label(e) for e, cid in zip(seq, ids) if not cid})
-        ids = [c for c in ids if c]
+        missing, ids = set(), []
+        for front, back in seq:
+            cid, bid = mapping.get(front["id"]), mapping.get(back["id"]) if back else None
+            if not cid:
+                missing.add(_mpc_side_label(front, False))
+            if back and not bid:
+                missing.add(_mpc_side_label(back, True))
+            ids.append(join_slot(cid, bid))
+        missing = sorted(missing)
+        ids = double_sided_first(ids)
         project = storage.create_project(name)
         _place(project, ids)
         project = storage.save_project(project)
         j = jobs.get(jid) or {}
         jobs.update(jid, state="done", current="", result={
             "project_id": project["id"], "project_name": project["name"], "placed": len(ids),
+            "double_sided": sum(1 for s in ids if split_slot(s)[1]),
             "missing": missing, "downloaded": j.get("downloaded", 0), "reused": j.get("reused", 0)})
     except Exception as ex:  # noqa: BLE001
         log.exception("MPC-Fill-Import fehlgeschlagen")

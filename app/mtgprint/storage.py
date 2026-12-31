@@ -11,7 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import calibration, config, symbols
-from .layout import DEFAULT_LAYOUT, PRESETS, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
+from .layout import DEFAULT_LAYOUT, PRESETS, SPACING_MODES, apply_spacing, join_slot, normalize_layout, reflow, slots_per_page, split_slot
 
 _lock = threading.RLock()
 # Für Lesen-Ändern-Schreiben der Kartenbibliothek (cards.json): parallele Uploads/Importe
@@ -136,7 +136,7 @@ def _sanitize(s: dict) -> dict:
 PAPER_PRESET_KEYS = ("paper", "borderless", "rotate_cards", "cols", "rows")
 # Layoutwerte, die das Druckprofil festlegt (Schnitt, Kartengröße, Bleed, Versatz, Ausgabe)
 PROFILE_LAYOUT_KEYS = ("cut_marks", "cut_mark_len", "cut_mark_width", "cut_mark_gap", "card_w", "card_h",
-                       "outer_bleed", "synthetic_bleed", "offset_x", "offset_y", "page_label")
+                       "outer_bleed", "synthetic_bleed", "offset_x", "offset_y", "page_label", "back_shift_x")
 QUALITIES = {"high": "1200 DPI (Standard)", "original": "Original (verlustfrei, große PDFs)",
              "standard": "600 DPI (kleinere PDFs)"}
 MIGRATED_PROFILE_ID = "pp-default"
@@ -266,6 +266,8 @@ def _write(path: Path, data) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())  # sonst kann die Datei nach einem Absturz des Rechners leer sein
     os.replace(tmp, path)
 
 
@@ -443,8 +445,8 @@ def delete_project(pid: str) -> None:
 
 
 def replace_cards_in_projects(mapping: dict[str, str | None]) -> int:
-    """Karten-IDs in allen Projekten ersetzen (``None`` = Slot leeren). Gibt die Anzahl
-    geänderter Slots zurück."""
+    """Karten-IDs in allen Projekten ersetzen (``None`` = Slot leeren bzw. Rückseite entfernen).
+    Gibt die Anzahl geänderter Slots zurück."""
     n = 0
     if not mapping:
         return 0
@@ -454,8 +456,9 @@ def replace_cards_in_projects(mapping: dict[str, str | None]) -> int:
             changed = False
             for page in p["pages"]:
                 for i, s in enumerate(page):
-                    if s in mapping:
-                        page[i] = mapping[s]
+                    front, back = split_slot(s)
+                    if front in mapping or back in mapping:
+                        page[i] = join_slot(mapping.get(front, front), mapping.get(back, back))
                         changed = True
                         n += 1
             if changed:

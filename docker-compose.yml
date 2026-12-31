@@ -10,6 +10,9 @@ services:
     image: mtg-print-studio:latest
     container_name: mtg-print-studio
     restart: unless-stopped
+    # Obergrenze, damit die Bildverarbeitung nie den ganzen Rechner lahmlegt
+    mem_limit: ${MEM_LIMIT:-2g}
+    memswap_limit: ${MEM_LIMIT:-2g}
     ports:
       - "${APP_PORT:-8087}:8087"
     environment:

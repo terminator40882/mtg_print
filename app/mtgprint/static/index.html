@@ -16,6 +16,7 @@
     <button data-view="printer" id="tab-printer">Drucker<span class="tab-dot" hidden></span></button>
     <button data-view="settings">Einstellungen</button>
   </nav>
+  <div class="refresh-note" id="refresh-note" hidden></div>
   <div class="switches">
     <label class="pp-nav" title="Aktives Druckprofil: Drucker, Abstand, Papier, Kalibrierung und Bildqualität">
       <span>Druckprofil</span>
@@ -33,7 +34,7 @@
         <button class="btn small primary" data-action="open-upload">+ Hochladen</button>
       </div>
       <input id="lib-search" class="search" type="search" placeholder="Suchen…">
-      <div class="hint">Klick = in markierten Slot · Ziehen = platzieren · <b>+</b> = anhängen · Slot hierher ziehen = entfernen</div>
+      <div class="hint" id="lib-hint"></div>
       <div id="side-lib" class="side-lib"></div>
     </aside>
 
@@ -48,6 +49,14 @@
         <button class="btn icon" data-action="undo" title="Rückgängig (Strg+Z)">↶</button>
         <button class="btn icon" data-action="redo" title="Wiederholen (Strg+Y)">↷</button>
         <span class="sep"></span>
+        <div class="seg seg-light" id="side-switch" role="group" aria-label="Blattseite">
+          <button type="button" data-side="front" title="Vorderseiten anzeigen und drucken">Vorderseiten</button>
+          <button type="button" data-side="back" title="Eigene Rückseiten doppelseitiger Karten anzeigen und drucken">Rückseiten</button>
+        </div>
+        <button class="btn" id="sort-double" data-action="sort-double" title="Karten mit eigener Rückseite auf die ersten Seiten setzen, Lücken schließen" hidden>Doppelseitige nach vorne</button>
+        <label class="back-shift" id="back-shift" title="So weit werden alle Rückseiten im PDF und beim Drucken nach rechts geschoben (negativ = nach links). Wird im Druckprofil gespeichert." hidden>
+          Versatz <span class="arrow" id="back-shift-arrow">→</span>
+          <input type="number" id="back-shift-in" min="-10" max="10" step="0.1" aria-label="Versatz der Rückseiten nach rechts in mm"> mm</label>
         <label class="zoom">Zoom <input type="range" id="zoom" min="0.6" max="2.2" step="0.1" value="1"></label>
       </div>
       <div id="sheet-find" class="sheet-find" hidden>
@@ -86,7 +95,7 @@
       <div class="panel" id="symbol-panel"></div>
       <details class="kbd-help">
         <summary>Tastatur</summary>
-        Strg+F = Karte in den Bögen suchen · Pfeile = Slot wählen · Entf = leeren · Strg+D = duplizieren · Strg+C/V = kopieren/einfügen · Strg+Z/Y = rückgängig/wiederholen · Alt+Ziehen = kopieren statt tauschen
+        Strg+P = Drucken · Strg+F = Karte in den Bögen suchen · Pfeile = Slot wählen · Entf = leeren · Strg+D = duplizieren · Strg+C/V = kopieren/einfügen · Strg+Z/Y = rückgängig/wiederholen · Alt+Ziehen = kopieren statt tauschen
       </details>
     </aside>
   </section>

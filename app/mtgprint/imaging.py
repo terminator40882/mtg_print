@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -78,6 +79,7 @@ class Prepared:
     symbol: tuple | None = None     # eingesetztes Symbol (Bildanteile x0, y0, x1, y1)
     symbol_ink: dict | None = None  # Farben des Symbols (symbol_place.Placement.ink_info)
     badge: tuple | None = None      # schwarze Ellipse unter dem Symbol (Bildanteile) oder None
+    places: dict | None = None      # {Symbol: {"box", "ink", "badge"}} für ``prepare(places=…)``
     watermark_parts: list | None = None  # Teilflächen von ``watermark`` (je Fund eine Box, zum Anzeigen)
 
     @property
@@ -163,6 +165,20 @@ def image_size(path: Path) -> tuple[int, int]:
         return im.size
 
 
+# Obergrenze für gleichzeitig dekodierte Bilder im ganzen Prozess (je Bild > 100 MB RAM) – auch wenn
+# mehrere Anfragen parallel laufen, z.B. nach mehrfachem Neuladen der Seite.
+_slots = threading.BoundedSemaphore(max(1, config.WORKERS))
+
+
+def _limited(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _slots:
+            return fn(*args, **kwargs)
+    return run
+
+
+@_limited
 def pixel_hash(data: bytes | Path) -> str:
     """Kennung des Bildinhalts unabhängig von der Datei: gleiche Pixel (nach EXIF-Drehung)
     und gleiches Farbprofil ergeben denselben Wert – auch wenn sich Metadaten, Dateiname oder
@@ -1038,12 +1054,13 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
             synthetic_bleed_mm: float = config.SYNTHETIC_BLEED_MM,
             card_w_mm: float = config.DEFAULT_CARD_W_MM,
             card_h_mm: float = config.DEFAULT_CARD_H_MM, symbol: dict | None = None,
-            draw_symbol: bool = True) -> Prepared:
+            draw_symbol: bool = True, places: dict | None = None) -> Prepared:
     """Lädt ein Kartenbild und liefert es normalisiert als Karte + Bleed.
 
     ``symbol``: Symbol-Profil (``symbols.get_profile``) – wird unten rechts eingesetzt; Platz und
-    Farben bestimmt ``symbol_place``. ``draw_symbol=False``: nur bestimmen und zurückgeben
-    (Vorschaubilder: das Symbol wird je Projekt eingeblendet)."""
+    Farben bestimmt ``symbol_place``. ``draw_symbol=False``: nur bestimmen und zurückgeben.
+    ``places``: {Name: Symbol-Profil} – Platz und Farben für mehrere Symbole bestimmen, ohne sie zu
+    zeichnen (Vorschaubilder: das Symbol wird je Projekt eingeblendet)."""
     im = open_image(path)
     wm = detect_watermark(path, card, card_w_mm, card_h_mm, image=im)
     rotation = int(card.get("rotation", 0)) % 360
@@ -1079,7 +1096,8 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         im = _blackout(im, wm, rotation)
         wm_box = _rotate_box(wm["box"], rotation)
         wm_parts = [_rotate_box(b, rotation) for b in wm.get("parts") or [wm["box"]]]
-    if symbol:
+    found = {}
+    if symbol or places:
         # fester Platz unten rechts in Leserichtung der Karte (= Originalausrichtung des Bildes);
         # Kartenmaße je Achse nach dem Seitenverhältnis (quer liegende Karten: Breite = 88 mm)
         turned = rotation in (90, 270)
@@ -1088,13 +1106,18 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
         cwo, cho = (fh_mm, fw_mm) if turned else (fw_mm, fh_mm)
         ow, oh = (im.height, im.width) if turned else im.size
         g = _CardGeom(ow, oh, fxo * ow, fyo * oh, ow * (1 - 2 * fxo) / cwo, oh * (1 - 2 * fyo) / cho, cwo, cho)
-        pl = _find_place(im, symbol, rotation, g)
+
+        def info(pl) -> dict:
+            return {"box": _rotate_box(g.frac(pl.box), rotation), "ink": pl.ink_info(),
+                    "badge": _rotate_box(g.frac(pl.badge), rotation) if pl.badge else None}
+        for key, prof in (places or {}).items():
+            pl = _find_place(im, prof, rotation, g)
+            found[key] = info(pl) if pl else None
+        pl = _find_place(im, symbol, rotation, g) if symbol else None
         if pl:
             if draw_symbol:
                 im = _draw_place(im, pl, symbol, rotation, g)
-            sym_box = _rotate_box(g.frac(pl.box), rotation)
-            badge_box = _rotate_box(g.frac(pl.badge), rotation) if pl.badge else None
-            sym_ink = pl.ink_info()
+            sym_box, sym_ink, badge_box = info(pl).values()
 
     synthetic = False
     if fx <= 0 and fy <= 0 and card.get("fill_corners", True):
@@ -1116,7 +1139,8 @@ def prepare(path: Path, card: dict, max_dpi: float | None = None,
                                            (b[2] * w + pad_x) / nw, (b[3] * h + pad_y) / nh)
         wm_box, sym_box, badge_box = grow(wm_box), grow(sym_box), grow(badge_box)
         wm_parts = [grow(b) for b in wm_parts]
-    return Prepared(im, fx, fy, synthetic, wm_box, sym_box, sym_ink, badge_box, wm_parts or None)
+        found = {k: v and {**v, "box": grow(v["box"]), "badge": grow(v["badge"])} for k, v in found.items()}
+    return Prepared(im, fx, fy, synthetic, wm_box, sym_box, sym_ink, badge_box, found, wm_parts or None)
 
 
 def effective_dpi(w: int, h: int, card: dict) -> float:
@@ -1127,13 +1151,14 @@ def effective_dpi(w: int, h: int, card: dict) -> float:
     return w * (1 - 2 * fx) / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
 
 
-def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbol: dict | None = None) -> dict:
+@_limited
+def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, places: dict | None = None) -> dict:
     """Thumbnail (Karte + Bleed, ohne Symbol) erzeugen. Gibt die Bleed-Anteile zurück und mit
-    ``symbol`` Platz und Farben, mit denen das Symbol gedruckt würde (``symbol_box``,
-    ``symbol_ink``, ``symbol_badge``)."""
+    ``places`` ({Name: Symbol-Profil}) Platz und Farben, mit denen das jeweilige Symbol gedruckt
+    würde (``symbol_places``: {Name: {"box", "ink", "badge"} oder None})."""
     dpi = width_px / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
     # in Druckauflösung aufbereiten, damit die Symbol-Entscheidung dieselbe ist wie im PDF
-    p = prepare(path, card, max_dpi=max(dpi, THUMB_ANALYSIS_DPI), symbol=symbol, draw_symbol=False)
+    p = prepare(path, card, max_dpi=max(dpi, THUMB_ANALYSIS_DPI), places=places)
     im = p.image
     target = round(width_px / max(1e-6, 1 - 2 * p.fx))
     if im.width > target * 1.02:
@@ -1145,7 +1170,8 @@ def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbo
         return [round(v, 4) for v in b] if b else None
     return {"fx": p.fx, "fy": p.fy, "synthetic": p.synthetic, "watermark_box": r(p.watermark),
             "watermark_parts": [r(b) for b in p.watermark_parts] if p.watermark_parts else None,
-            "symbol_box": r(p.symbol), "symbol_ink": p.symbol_ink, "symbol_badge": r(p.badge)}
+            "symbol_places": {k: v and {"box": r(v["box"]), "ink": v["ink"], "badge": r(v["badge"])}
+                              for k, v in p.places.items()}}
 
 
 THUMB_ANALYSIS_DPI = 300
@@ -1205,6 +1231,7 @@ def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float
     return path, fx, fy
 
 
+@_limited
 def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
               synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float,
               symbol: dict | None = None) -> tuple[Path | bytes, float, float]:

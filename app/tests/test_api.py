@@ -3,6 +3,7 @@ import io
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from mtgprint.layout import split_slot
 from mtgprint.main import app, parse_pages
 
 
@@ -198,7 +199,7 @@ def _wait_job(c, jid, timeout=20):
     raise AssertionError("Vorgang wurde nicht fertig")
 
 
-def test_mpcfill_import_job_loads_all_fronts_into_new_project(monkeypatch):
+def test_mpcfill_import_job_loads_fronts_and_own_backs_into_new_project(monkeypatch):
     from mtgprint import mpcfill
     calls = []
     monkeypatch.setattr(mpcfill, "download_drive_image", _fake_drive(calls))
@@ -209,36 +210,43 @@ def test_mpcfill_import_job_loads_all_fronts_into_new_project(monkeypatch):
         before = {p["id"] for p in c.get("/api/projects").json()}
         r = c.post("/api/mpcfill/import", files={"file": ("Meine Bestellung.xml", MPC_XML_DL, "text/xml")})
         assert r.status_code == 200, r.text
-        assert r.json()["total"] == 4 and r.json()["name"] == "Meine Bestellung"
+        assert r.json()["total"] == 5 and r.json()["name"] == "Meine Bestellung"
         j = _wait_job(c, r.json()["job_id"])
         assert j["state"] == "done", j
-        assert j["done"] == j["total"] == 4 and j["reused"] == 1 and j["downloaded"] == 2
-        assert j["steps_done"] == j["steps_total"] == 1 + 2 * 3      # je Download 2 Schritte
+        assert j["done"] == j["total"] == 5 and j["reused"] == 1 and j["downloaded"] == 3
+        assert j["steps_done"] == j["steps_total"] == 1 + 2 * 4      # je Download 2 Schritte
         assert [f["name"] for f in j["failed"]] == ["Kaputt"] and "kein Bild" in j["failed"][0]["error"]
-        assert sorted(calls) == ["A" * 33, "D" * 33, "E" * 33]      # keine Rückseiten, kein Cardback, Gamma nicht
+        assert sorted(calls) == ["A" * 33, "B" * 33, "D" * 33, "E" * 33]      # kein Cardback, Gamma nicht
         res = j["result"]
         assert res["project_id"] not in before and res["project_name"] == "Meine Bestellung"
         assert res["placed"] == 4 and res["missing"] == ["Kaputt"]
         p = c.get(f"/api/projects/{res['project_id']}").json()
         cards = {x["id"]: x for x in c.get("/api/cards").json()}
-        names = [cards[i]["name"] for i in p["pages"][0] if i]
-        assert [n.split(" (")[0] for n in names] == ["Gamma", "Alpha", "Alpha", "Delta"]   # Slot-Reihenfolge
-        assert cards[p["pages"][0][1]]["drive_id"] == "A" * 33
-        assert {cards[i]["bleed_mode"] for i in p["pages"][0] if i} == {"mpc"}   # MPC-Fill: immer MPC-Padding
+        sides = [split_slot(i) for i in p["pages"][0] if i]
+        # doppelseitige Karte (Slot 1) zuerst, danach Slot-Reihenfolge
+        assert [cards[f]["name"].split(" (")[0] for f, _ in sides] == ["Alpha", "Gamma", "Alpha", "Delta"]
+        assert [cards[b]["name"] if b else None for _, b in sides] == ["Back", None, None, None]
+        assert res["double_sided"] == 1
+        assert cards[sides[0][0]]["drive_id"] == "A" * 33 and cards[sides[0][1]]["drive_id"] == "B" * 33
+        assert {cards[i]["bleed_mode"] for s in sides for i in s if i} == {"mpc"}   # MPC-Fill: immer MPC-Padding
         # zweiter Import derselben Bestellung: alles aus der Bibliothek
         calls.clear()
         j = _wait_job(c, c.post("/api/mpcfill/import", files={"file": ("x.xml", MPC_XML_DL, "text/xml")}).json()["job_id"])
-        assert calls == ["E" * 33] and j["reused"] == 3
+        assert calls == ["E" * 33] and j["reused"] == 4
 
 
 def test_mpcfill_import_job_cancel_creates_no_project(monkeypatch):
     import threading
+    import time
     from mtgprint import mpcfill
     calls, gate = [], threading.Event()
     monkeypatch.setattr(mpcfill, "download_drive_image", _fake_drive(calls, gate))
     with TestClient(app) as c:
         before = len(c.get("/api/projects").json())
         jid = c.post("/api/mpcfill/import", files={"file": ("o.xml", MPC_XML_DL, "text/xml")}).json()["job_id"]
+        end = time.time() + 5
+        while not {"A" * 33, "D" * 33} <= set(calls) and time.time() < end:   # erst abbrechen, wenn beide laufen
+            time.sleep(0.01)
         assert c.post(f"/api/jobs/{jid}/cancel").json()["cancel"] is True
         gate.set()
         j = _wait_job(c, jid)

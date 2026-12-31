@@ -105,16 +105,16 @@ SHAPES: dict[str, dict] = {
             ("add", "polygon", [(86, 90), (93, 92), (90, 85)]),                      # Zähne unten
         ], 200),
     },
-    # Totenkopf
+    # Totenkopf frontal: runder Schädel, Wangenknochen, große Augenhöhlen, drei getrennte Zähne
     "skull": {
-        "view": (120, 128),
+        "view": (120, 126),
         "ops": _mx([
-            ("add", "ellipse", (8, 2, 112, 98)),                                     # Schädel
-            ("add", "polygon", [(30, 80), (60, 80), (60, 126), (36, 124), (30, 112)]),  # Kiefer
-            ("cut", "ellipse", (22, 40, 54, 72)),                                    # Augenhöhle
-            ("cut", "polygon", [(60, 74), (52, 92), (60, 92)]),                      # Nase
-            ("cut", "polygon", [(41, 106), (47, 106), (47, 126), (41, 126)]),        # Zahnlücken
-            ("cut", "polygon", [(57, 106), (60, 106), (60, 126), (57, 126)]),
+            ("add", "ellipse", (4, 0, 116, 92)),                                     # Schädel
+            ("add", "polygon", [(10, 56), (60, 56), (60, 102), (36, 102), (32, 90), (16, 82)]),  # Wangen/Kiefer
+            ("add", "polygon", [(34, 96), (47, 96), (47, 121), (34, 121)]),          # Zähne außen
+            ("add", "polygon", [(52, 96), (60, 96), (60, 126), (52, 126)]),          # Zahn Mitte (halb)
+            ("cut", "ellipse", (20, 40, 52, 74)),                                    # Augenhöhle
+            ("cut", "polygon", [(60, 70), (51, 90), (60, 86)]),                      # Nase
         ], 120),
     },
     # Drachenkopf nach links: lange Schnauze, zwei geschwungene Hörner, Auge, Nüster
@@ -141,6 +141,22 @@ SHAPES: dict[str, dict] = {
             ("add", "polygon", [(50, 0), (60, 26), (80, 40), (94, 70), (88, 106), (70, 132), (50, 140),
                                 (30, 132), (10, 106), (6, 74), (20, 50), (30, 64), (34, 34)]),
             ("cut", "polygon", [(52, 62), (64, 86), (68, 110), (58, 126), (42, 126), (32, 110), (38, 88), (46, 96)]),
+        ],
+    },
+    # Izzet: geschlossene Flamme mit kleiner Nebenzunge links (eigene Form, nicht das Gildenlogo)
+    "izzet": {
+        "view": (92, 130),
+        "ops": [
+            ("add", "polygon", [(48, 0), (51.2, 7.6), (55.6, 14.9), (61, 22), (66.9, 29.3), (73, 36.8), (78.8, 44.6),
+                                (84, 53.1), (88.2, 62.4), (91, 72.6), (92, 84), (91.4, 92.1), (89.7, 99.5),
+                                (87, 106.3), (83.3, 112.3), (78.8, 117.5), (73.4, 121.9), (67.4, 125.4),
+                                (60.8, 127.9), (53.6, 129.5), (46, 130), (37.9, 129.4), (30.5, 127.7), (23.7, 124.9),
+                                (17.7, 121.2), (12.5, 116.5), (8.1, 111), (4.6, 104.7), (2.1, 97.7), (0.5, 90.1),
+                                (0, 82), (0.2, 76.8), (0.9, 71.9), (1.9, 67.3), (3.3, 63), (5, 59), (6.9, 55.2),
+                                (9, 51.6), (11.3, 48.3), (13.6, 45.1), (16, 42), (16.7, 45.4), (17.7, 48.5),
+                                (18.8, 51.2), (20.2, 53.6), (21.8, 55.8), (23.5, 57.6), (25.4, 59.1), (27.5, 60.3),
+                                (29.7, 61.3), (32, 62), (30.6, 54.9), (29.8, 47.9), (29.8, 41), (30.4, 34.4),
+                                (31.8, 28), (33.7, 21.8), (36.4, 15.9), (39.6, 10.3), (43.5, 5)]),
         ],
     },
     # Krone mit drei Zacken
@@ -175,9 +191,10 @@ PROFILES: dict[str, dict] = {
                       "goblin_side", 2.4),
     "goblin_helmet": _p("Goblin mit Helm", "Spitzhelm, darunter die großen Ohren.", "goblin_helmet", 2.6),
     "goblin_grin": _p("Goblin grinsend", "Große runde Augen, breites Grinsen, hängende Ohren.", "goblin_grin", 2.4),
-    "skull": _p("Totenkopf", "Schlichter Schädel.", "skull", 2.4),
+    "skull": _p("Totenkopf", "Frontal, runder Schädel mit großen Augenhöhlen und drei Zähnen.", "skull", 2.4),
     "dragon": _p("Drachenkopf", "Seitlich, lange Schnauze und zwei Hörner.", "dragon", 2.6),
     "flame": _p("Flamme", "Flamme mit ausgesparter Innenflamme.", "flame", 2.6),
+    "izzet": _p("Izzet", "Geschlossene Flamme mit kleiner Nebenzunge.", "izzet", 2.6),
     "crown": _p("Krone", "Drei Zacken mit Kugeln.", "crown", 2.2),
 }
 for _k, _v in PROFILES.items():  # Gruppierung in der Auswahl
@@ -225,8 +242,8 @@ def get_profile(symbol_settings: dict | None) -> dict | None:
     return out
 
 
-# Im Reiter "Layout" pro Projekt wählbar (vorerst nur diese beiden; "goblin" = Klassisch · Goblinkopf)
-SELECTABLE = {"none": "Nichts", "goblin": "Goblin"}
+# Im Reiter "Layout" pro Projekt wählbar ("goblin" = Klassisch · Goblinkopf)
+SELECTABLE = {"none": "Nichts", "goblin": "Goblin", "skull": "Totenkopf", "izzet": "Izzet"}
 
 
 def project_symbol(key: str | None) -> dict | None:
@@ -390,8 +407,9 @@ def _dashed_round_rect(d: ImageDraw.ImageDraw, box, r: int, color, width: int, d
                 on, acc = not on, 0.0
 
 
-# Mit diesem Profil wird je Karte geprüft, ob unten rechts Platz für das Symbol ist (Vorschau-Overlay)
-PLACEMENT_PROFILE = project_symbol("goblin")
+# Für jedes wählbare Symbol wird je Karte geprüft, wo unten rechts Platz ist (Vorschau-Overlay). Die
+# Formen sind verschieden breit, Platz, Farben und Ellipse unterscheiden sich deshalb.
+PLACEMENT_PROFILES = {k: project_symbol(k) for k in SELECTABLE if k != "none"}
 
 
 def overlay_png(profile_id: str, height_px: int = 96, gray: int | None = None) -> bytes:

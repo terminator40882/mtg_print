@@ -142,9 +142,16 @@ def download_drive_image(drive_id: str, dest_dir: Path, timeout: float = 60) -> 
     raise last or RuntimeError("Download fehlgeschlagen")
 
 
-def front_sequence(order: dict) -> list[dict]:
-    """Vorderseiten in der Reihenfolge der MPC-Slots, mehrfach nach Anzahl der Slots.
-    Einträge ohne Slot-Angabe kommen hinter den höchsten belegten Slot."""
+def own_backs(order: dict) -> list[dict]:
+    """Rückseiten doppelseitiger Karten – ohne Standard-Rückseiten: das Cardback der Bestellung und
+    andere gewöhnliche Kartenrücken (MPC-Fill sucht sie mit dem Präfix ``b:``)."""
+    return [e for e in order["backs"] if e["slots"] and not e["query"].lower().startswith("b:")
+            and not (e["id"] and e["id"] == order["cardback"])]
+
+
+def card_sequence(order: dict) -> list[tuple[dict, dict | None]]:
+    """(Vorderseite, eigene Rückseite oder None) in der Reihenfolge der MPC-Slots, mehrfach nach
+    Anzahl der Slots. Einträge ohne Slot-Angabe kommen hinter den höchsten belegten Slot."""
     slot_map: dict[int, dict] = {}
     for e in order["fronts"]:
         for s in e["slots"]:
@@ -154,4 +161,8 @@ def front_sequence(order: dict) -> list[dict]:
         if not e["slots"]:
             slot_map[nxt] = e
             nxt += 1
-    return [slot_map[k] for k in sorted(slot_map)]
+    backs: dict[int, dict] = {}
+    for e in own_backs(order):
+        for s in e["slots"]:
+            backs.setdefault(s, e)
+    return [(slot_map[k], backs.get(k)) for k in sorted(slot_map)]

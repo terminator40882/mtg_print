@@ -56,6 +56,8 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
 | `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
 | `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, in den Druckoptionen gesperrt); `color` = Farbe erlauben |
+| `WORKERS` | `0` | Gleichzeitig verarbeitete Bilder (gilt über alle Anfragen); `0` = alle CPU-Kerne, `1` = wenig RAM |
+| `MEM_LIMIT` | `2g` | Höchstens so viel RAM darf der Container belegen, ohne Swap – schützt den restlichen Rechner |
 | `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
@@ -226,7 +228,7 @@ Geprüft an mehreren hundert MPC-Fill-Bildern verschiedener Ersteller (Kreaturen
 
 Unten rechts im Kartenrand kann ein **kleines Symbol** stehen, z.B. dort, wo ein Wasserzeichen
 geschwärzt wurde. Gewählt wird es **pro Projekt** rechts im Reiter *Layout* (Panel *Symbol unten
-rechts*): zurzeit **Nichts** oder **Goblin** (klassischer Goblinkopf). Es gilt für Vorschau, PDF
+rechts*): **Nichts**, **Goblin** (klassischer Goblinkopf), **Totenkopf** oder **Izzet** (Flamme). Es gilt für Vorschau, PDF
 und Druck dieses Projekts. Die Vorschau blendet das Symbol nur ein – die Vorschaubilder der
 Bibliothek bleiben ohne Symbol, ein Wechsel geht deshalb sofort.
 
@@ -254,7 +256,7 @@ entscheiden):
 | **Unruhig** auf dem ganzen Streifen (Bild, Verlauf, zu viele Farben) | **weiß auf einer kleinen schwarzen Ellipse**, an der Stelle, an der es am wenigsten Kanten (Schrift, Rahmen) verdeckt. Die Ellipse ist die kleinste, die das Symbol umschließt, und hat zu den äußersten Punkten (beim Goblin Ohrspitzen und Kinn) überall denselben Abstand (0,25 mm) |
 
 - Im Bild-Dialog (Doppelklick auf eine Karte) ist das Symbol grün markiert, wenn das Projekt eins hat.
-- Weitere Motive (36 Goblin-Designs in 9 Stilen, Totenkopf, Drache, Flamme, Krone) liegen weiterhin
+- Weitere Motive (36 Goblin-Designs in 9 Stilen, Drache, Flamme, Krone) liegen weiterhin
   in `app/mtgprint/symbols.py` bzw. `app/mtgprint/symbol_designs/`, sind aber nicht auswählbar.
   Freischalten: Schlüssel in `symbols.SELECTABLE` ergänzen. Vorschau und Prüfung eines Design-Stils:
   `python tools/render_symbol_designs.py mtgprint/symbol_designs/style_<name>.py vorschau.png` (im Ordner `app/`).
@@ -271,25 +273,46 @@ wählen) – das genügt:
 
 - Ein Fortschrittsfenster sperrt die Oberfläche, bis das neue Projekt offen ist. Es zeigt die
   Phasen *Bilder werden hochgeladen* (nur mit mitgezogenen Bildern; Balken nach übertragenen
-  Bytes, gestreift solange der Server aufbereitet) → *Vorderseiten werden geladen* (Karten x / y,
+  Bytes, gestreift solange der Server aufbereitet) → *Kartenbilder werden geladen* (Bilder x / y,
   je Karte „Lädt von Google Drive“ / „Bereitet auf“, Zähler geladen / aus der Bibliothek /
   fehlgeschlagen) → *Projekt wird angelegt / geöffnet*.
 - *Abbrechen* geht in jeder Phase: Es entsteht kein Projekt, aber alle bis dahin geladenen
   Bilder bleiben in der Bibliothek gespeichert (jedes Bild wird sofort gesichert; laufende
   Downloads bzw. ein schon übertragenes Paket werden noch fertig gespeichert).
-- Geladen werden **nur die Vorderseiten** – Rückseiten und Cardback nicht – und immer im
-  **MPC-Fill-Format** (Padding „MPC“), auch Bilder aus der Bibliothek, die dazu gehören.
+- Geladen werden alle **Vorderseiten** und die **eigenen Rückseiten doppelseitiger Karten** – die
+  Standard-Rückseite (Cardback und andere normale Kartenrücken, Suche `b:…`) nicht – und immer im **MPC-Fill-Format**
+  (Padding „MPC“), auch Bilder aus der Bibliothek, die dazu gehören.
 - Bilder, die schon in der Bibliothek liegen (Drive-ID oder Name im Dateinamen), werden
   übernommen; alle anderen lädt der Server von Google Drive (4 gleichzeitig, mit Wiederholung).
 - Danach entsteht ein **neues Projekt** mit dem Namen der XML-Datei (ohne „.xml“), die Karten in
-  Reihenfolge und Anzahl der Bestellung. Es wird gleich geöffnet.
+  Reihenfolge und Anzahl der Bestellung, **doppelseitige Karten zuerst**. Es wird gleich geöffnet.
 - Karten, die nicht geladen werden konnten, werden mit Grund aufgelistet.
 - Bei *Abbrechen* entsteht kein Projekt; schon geladene Bilder bleiben in der Bibliothek.
 - Voraussetzung: Der Server hat Internetzugang zu Google Drive.
 
 Werden Bilder und XML zusammen gezogen, werden erst die Bilder hochgeladen (ohne eigenen
-Upload-Dialog) und danach wie oben die Vorderseiten in ein neues Projekt gesetzt – die
+Upload-Dialog) und danach wie oben die Karten in ein neues Projekt gesetzt – die
 hochgeladenen Bilder werden dabei übernommen statt neu geladen.
+
+**Doppelseitige Karten:** Über den Bögen schaltet *Vorderseiten / Rückseiten* die Ansicht um.
+
+- *Rückseiten* zeigt dieselben Blätter, jede Karte bleibt an ihrer Stelle. Zu sehen sind nur eigene
+  Rückseiten; Karten mit Standard-Rückseite bleiben leer (nur der Name der Vorderseite steht da).
+- Der Knopf *Doppelseitige nach vorne* (nur in dieser Ansicht) setzt alle Karten mit eigener Rückseite
+  auf die ersten Seiten und schließt Lücken. Beim XML-Import passiert das automatisch.
+- Rückseite von Hand setzen: in der Ansicht *Rückseiten* einen Slot markieren und links die Karte
+  anklicken (oder auf den Slot ziehen). Entf bzw. *Rückseite entfernen* stellt die Standard-Rückseite
+  wieder her. Die Rückseite bleibt beim Verschieben, Kopieren und Sortieren bei ihrer Karte.
+- **Drucken** und PDF in dieser Ansicht geben nur die Rückseiten aus, **links ↔ rechts gespiegelt**,
+  oben/unten gleich, ohne Schnittmarken und Beschriftung. Blätter ohne eigene Rückseite werden
+  übersprungen; der Dialog nennt die betroffenen Blätter.
+- **Versatz → mm** (nur in dieser Ansicht) schiebt alle Rückseiten im PDF und beim Drucken nach rechts, in
+  0,1-mm-Schritten (Standard **0,6 mm**, negativ = nach links). Gemeint ist rechts auf der bedruckten
+  Rückseite. Der Wert wird im aktiven Druckprofil gespeichert; die Ansicht selbst verschiebt sich nicht.
+
+Ablauf: Vorderseiten drucken → Blätter wie eine Buchseite um die lange Kante wenden (oben bleibt
+oben) → wieder einlegen → auf *Rückseiten* schalten und drucken. Wie herum das Papier in den Drucker
+gehört, vorher einmal mit einem Normalpapier-Blatt testen.
 
 **Neueste Karten zuerst:** Die Kartenliste links im Layout und die Kartenbibliothek zeigen die
 zuletzt hinzugefügten Bilder oben links.
@@ -306,6 +329,12 @@ wird kopiert, Slot auf die Kartenliste ziehen entfernt ihn. Seiten lassen sich v
 duplizieren, leeren, löschen. *Lücken schließen*, *Nach Name sortieren* (mit Rückfrage),
 *Seite füllen*, Undo/Redo (Strg+Z / Strg+Y), Tastatursteuerung (Pfeile, Entf, Strg+D, Strg+C/V).
 
+**Drucken mit Strg+P:** Öffnet in jedem Reiter den Druckdialog der App statt den des Browsers (in der Ansicht
+*Rückseiten* den für die Rückseiten).
+
+**Leere Seiten:** Seiten ohne Karte kommen weder ins PDF noch in den Druck. Wer sie
+braucht, setzt im Druckdialog das Häkchen *Leere Seiten mit ausgeben*; es gilt nur für diesen Auftrag.
+
 **Karte in den Bögen finden (Strg+F):** Im Layout öffnet Strg+F eine Suchleiste über den Seiten.
 Treffer werden markiert, alles andere abgeblendet; Enter / Umschalt+Enter springt zum
 nächsten / vorherigen Treffer, Esc schließt. In der Kartenbibliothek springt Strg+F ins Suchfeld.
@@ -320,7 +349,7 @@ wenn Schnittmarken gedruckt werden.
 belegen, beim Drucken „Aktuelle Seite“ oder eine Seitenauswahl wie `1-3,5` eintippen (wählt die
 Option „Auswahl“ automatisch).
 
-**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin). Alle übrigen
+**Pro Projekt:** Seiten und Karten sowie das Symbol unten rechts (Nichts / Goblin / Totenkopf / Izzet). Alle übrigen
 Layoutwerte kommen aus dem aktiven Druckprofil (Reiter *Drucker*) und gelten für alle Projekte.
 Bestehende Installationen übernehmen sie einmalig aus dem zuletzt geöffneten Projekt.
 
@@ -384,6 +413,12 @@ Ohne Docker funktioniert alles außer dem Drucken (dafür braucht es CUPS).
   `docker compose exec mtg-print sh -c 'ipptool -tv ipp://$PRINTER_IP/ipp/print get-printer-attributes.test'`
   (Laserdrucker: `$LASER_PRINTER_IP`). Unterstützt der Laserdrucker kein IPP Everywhere/AirPrint
   unter `/ipp/print`, die passende URI über `LASER_PRINTER_URI` setzen.
+- **„Karten werden nach Update neu analysiert“** – nach manchen Updates prüft die App alle vorhandenen
+  Karten neu. Das läuft im Hintergrund, ein Bild nach dem anderen (etwa 1–2 s je Karte); die
+  Oberfläche bleibt benutzbar. Der Stand wird alle 10 Karten gespeichert, Neuladen oder Neustart
+  fängt nicht von vorne an.
+  Ein neues Symbol allein löst das nicht aus: Sein Platz wird aus dem eines schon geprüften, breiteren Symbols
+  übernommen. Nur Karten, auf denen dieses ausweicht, zweigeteilt ist oder auf der Ellipse steht, werden neu geprüft.
 - **Karten zu groß/klein** – Kalibrierung durchführen; sicherstellen, dass nicht randlos gedruckt wird.
 - **Seite nur teilweise gedruckt (bricht mitten auf dem Blatt ab):** Das PDF ist dann
   vollständig, aber die Übertragung zum Drucker ist abgerissen. Unter *Drucker →
