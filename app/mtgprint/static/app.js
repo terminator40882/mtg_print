@@ -163,6 +163,34 @@ function cardNotes(c) {
 async function loadCards() {
   S.cards = await api('GET', '/api/cards');
   S.cardMap = Object.fromEntries(S.cards.map((c) => [c.id, c]));
+  watchRefresh();
+}
+
+// Nach einem Update analysiert der Server ältere Karten im Hintergrund neu: Fortschritt in der
+// Navbar zeigen, am Ende die Kartenliste einmal neu laden. Die Oberfläche bleibt benutzbar.
+let refreshWatched = false;
+async function watchRefresh() {
+  if (refreshWatched) return;
+  refreshWatched = true;
+  const note = $('#refresh-note');
+  let ran = false;
+  try {
+    for (;;) {
+      const r = await api('GET', '/api/cards/refresh').catch(() => null);
+      if (r && !r.running) break;
+      if (r) {
+        ran = true;
+        note.hidden = false;
+        note.textContent = `Karten werden nach Update neu analysiert: ${r.done} / ${r.total}`;
+        note.title = 'Läuft im Hintergrund, du kannst normal weiterarbeiten. Neuladen der Seite ist nicht nötig.';
+      }
+      await new Promise((res) => setTimeout(res, 3000));
+    }
+  } finally {
+    note.hidden = true;
+    refreshWatched = false;
+  }
+  if (ran) await guard(async () => { await loadCards(); if (!$('.modal-bg') && ['editor', 'library'].includes(S.view)) refreshView(); });
 }
 
 async function loadProjects() {

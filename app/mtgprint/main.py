@@ -332,16 +332,19 @@ def _dedupe_library() -> dict:
     with storage.cards_lock:
         cards = storage.get_cards()
         todo = [c for c in cards.values() if not c.get("phash")]
-        if todo:
-            def ph(c):
-                try:
-                    return imaging.pixel_hash(config.CARDS_DIR / c["file"])
-                except Exception:
-                    return None
-            with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-                for c, h in zip(todo, ex.map(ph, todo)):
+
+        def ph(c):
+            try:
+                return imaging.pixel_hash(config.CARDS_DIR / c["file"])
+            except Exception:
+                return None
+        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
+            for i in range(0, len(todo), REFRESH_BATCH):
+                batch = todo[i:i + REFRESH_BATCH]
+                for c, h in zip(batch, ex.map(ph, batch)):
                     # unlesbare Datei: eindeutiger Platzhalter, damit sie nicht bei jedem Laden erneut geprüft wird
                     c["phash"] = h or f"unreadable-{c['id']}"
+                storage.save_cards(cards)  # Zwischenstand sichern
         by_hash = _by_phash(cards)
         mapping = {cid: by_hash[c["phash"]] for cid, c in cards.items()
                    if c.get("phash") and by_hash[c["phash"]] != cid}
@@ -350,7 +353,7 @@ def _dedupe_library() -> dict:
             for name in [gone.get("original_name"), *gone.get("aliases", [])]:
                 _add_alias(cards[keep], name)
             _drop_card_files(gone)
-        if todo or mapping:
+        if mapping:
             storage.save_cards(cards)
     slots = storage.replace_cards_in_projects(mapping)
     return {"merged": len(mapping), "slots": slots}
@@ -367,19 +370,92 @@ def _place(project: dict, ids: list[str]) -> int:
     return len(ids)
 
 
+# ---------------------------------------------------------------------------
+# Karten aus älteren Versionen nachrüsten (Analyse + Vorschaubild): höchstens ein Lauf gleichzeitig,
+# im Hintergrund, ein Bild nach dem anderen, Zwischenstand alle REFRESH_BATCH Karten gespeichert.
+# ---------------------------------------------------------------------------
+REFRESH_BATCH = 10
+REFRESH_WAIT_S = 2.0       # so lange wartet die Kartenliste auf einen kurzen Lauf
+CARD_INPUTS = ("bleed_mode", "bleed_mm", "fill_corners", "rotation", "bleed_fill", "watermark")
+_refresh_lock = threading.Lock()
+_refresh_idle = threading.Event()
+_refresh_idle.set()
+_refresh = {"running": False, "done": 0, "total": 0, "failed": []}
+
+
+def _stale_cards() -> list[dict]:
+    """Zu analysieren: Karten älterer Versionen und Vorschaubilder mit anderer Symbol-Prüfung."""
+    sk = _symbol_key(symbols.PLACEMENT_PROFILE)
+    return [c for c in storage.get_cards().values() if c["id"] not in _refresh["failed"]
+            and (c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk)]
+
+
+def _commit_refreshed(done: list[dict]) -> None:
+    """Analyse übernehmen, ohne inzwischen geänderte Karten zu überschreiben."""
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        for c in done:
+            cur = cards.get(c["id"])
+            if not cur:
+                continue
+            if any(cur.get(k) != c.get(k) for k in CARD_INPUTS):
+                cur["detect_v"] = 0  # Bild-Einstellungen während der Analyse geändert: noch einmal
+            else:
+                cur.update({k: v for k, v in c.items() if k not in ("name", "aliases", "phash", "drive_id")})
+        storage.save_cards(cards)
+
+
+def _refresh_job() -> None:
+    try:
+        while True:
+            todo = _stale_cards()
+            if not todo:
+                return
+            _refresh["total"] = _refresh["done"] + len(todo)
+            batch = []
+            for card in todo[:REFRESH_BATCH]:
+                try:
+                    batch.append(_refresh_card(card))
+                except Exception as ex:  # noqa: BLE001 – defekte Datei: überspringen, Rest weiter
+                    log.warning("Karte %s nicht analysiert: %s", card.get("name"), ex)
+                    _refresh["failed"].append(card["id"])
+                _refresh["done"] += 1
+            _commit_refreshed(batch)
+    except Exception:  # noqa: BLE001
+        log.exception("Nachrüsten der Karten abgebrochen")
+    finally:
+        with _refresh_lock:
+            _refresh["running"] = False
+            _refresh_idle.set()
+
+
+def _start_refresh() -> None:
+    with _refresh_lock:
+        if _refresh["running"]:
+            return
+        todo = _stale_cards()
+        if not todo:
+            return
+        _refresh.update(running=True, done=0, total=len(todo))
+        _refresh_idle.clear()
+        threading.Thread(target=_refresh_job, daemon=True, name="card-refresh").start()
+
+
+@app.get("/api/cards/refresh")
+def refresh_status():
+    """Fortschritt des Nachrüstens nach einem Update."""
+    return {"running": _refresh["running"], "done": _refresh["done"], "total": _refresh["total"],
+            "failed": len(_refresh["failed"])}
+
+
 @app.get("/api/cards")
 def list_cards():
     cards = storage.get_cards()
     if any(not c.get("phash") for c in cards.values()):
         _dedupe_library()  # Karten älterer Versionen: Pixel-Hash nachrüsten, Duplikate zusammenführen
-        cards = storage.get_cards()
-    sk = _symbol_key(symbols.PLACEMENT_PROFILE)
-    # neu analysieren: ältere Versionen und Vorschaubilder mit anderer Symbol-Prüfung (z.B. eingebranntes Symbol)
-    missing = [c for c in cards.values() if c.get("detect_v") != DETECT_V or c.get("symbol_key") != sk]
-    if missing:  # Karten aus älteren Versionen nachrüsten (inkl. neuer Vorschau), parallel
-        with ThreadPoolExecutor(max_workers=config.WORKERS) as ex:
-            list(ex.map(_refresh_card, missing))
-        _commit_cards(updated=missing)
+    _start_refresh()
+    _refresh_idle.wait(REFRESH_WAIT_S)  # wenige Karten: gleich fertig; viele: Liste mit bisherigem Stand
+    cards = storage.get_cards()
     return sorted((_card_public(c) for c in cards.values()), key=lambda c: c.get("created", 0))
 
 

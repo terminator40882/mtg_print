@@ -56,6 +56,8 @@ Ist der Drucker beim Start aus, versucht die App es im Hintergrund regelmäßig 
 | `LASER_PRINTER_QUEUE` | `Laserdrucker` | Name der CUPS-Queue des Laserdruckers |
 | `LASER_PRINT_MEDIA_TYPE` / `_QUALITY` / `_INPUT_SLOT` | `auto` / `high` / `auto` | wie unten, für den Laserdrucker (`auto` = Papiertyp des Druckers bleibt) |
 | `LASER_PRINT_COLOR` | `gray` | `gray` = Laserdrucker druckt nur Schwarz/Graustufen, **kein Farbtoner** (ColorModel Grau + `print-color-mode=monochrome`, in den Druckoptionen gesperrt); `color` = Farbe erlauben |
+| `WORKERS` | `0` | Gleichzeitig verarbeitete Bilder (gilt über alle Anfragen); `0` = alle CPU-Kerne, `1` = wenig RAM |
+| `MEM_LIMIT` | `2g` | Höchstens so viel RAM darf der Container belegen, ohne Swap – schützt den restlichen Rechner |
 | `APP_PORT` | `8087` | Port der Web-Oberfläche |
 | `PRINT_MEDIA_TYPE` | `auto` | `auto` wählt Glossy II bzw. „Photographic Glossy“ aus den vom Drucker gemeldeten Typen; alternativ exakter Wert (z.B. `photographic-high-gloss`) |
 | `PRINT_QUALITY` | `high` | `high` / `normal` / `draft` |
@@ -402,6 +404,10 @@ Ohne Docker funktioniert alles außer dem Drucken (dafür braucht es CUPS).
   `docker compose exec mtg-print sh -c 'ipptool -tv ipp://$PRINTER_IP/ipp/print get-printer-attributes.test'`
   (Laserdrucker: `$LASER_PRINTER_IP`). Unterstützt der Laserdrucker kein IPP Everywhere/AirPrint
   unter `/ipp/print`, die passende URI über `LASER_PRINTER_URI` setzen.
+- **„Karten werden nach Update neu analysiert“** – nach manchen Updates prüft die App alle vorhandenen
+  Karten neu. Das läuft im Hintergrund, ein Bild nach dem anderen (etwa 1–2 s je Karte); die
+  Oberfläche bleibt benutzbar. Der Stand wird alle 10 Karten gespeichert, Neuladen oder Neustart
+  fängt nicht von vorne an.
 - **Karten zu groß/klein** – Kalibrierung durchführen; sicherstellen, dass nicht randlos gedruckt wird.
 - **Seite nur teilweise gedruckt (bricht mitten auf dem Blatt ab):** Das PDF ist dann
   vollständig, aber die Übertragung zum Drucker ist abgerissen. Unter *Drucker →

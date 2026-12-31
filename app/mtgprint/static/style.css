@@ -36,6 +36,7 @@ code { background: #f1f2f6; padding: 1px 5px; border-radius: 4px; font-size: 12.
 .tabs button { background: none; border: 0; color: #c5c9d6; padding: 8px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
 .tabs button:hover { background: rgba(255,255,255,.08); color: #fff; }
 .tabs button.active { background: rgba(255,255,255,.14); color: #fff; }
+.refresh-note { font-size: 12px; color: #ffe08a; white-space: nowrap; }
 .switches { display: flex; gap: 8px; flex: none; }
 .pp-nav { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #c5c9d6; }
 .pp-nav select { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.18); border-radius: 8px; padding: 6px 10px; font-size: 13px; max-width: 340px; }

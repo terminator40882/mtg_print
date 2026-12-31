@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -163,6 +164,20 @@ def image_size(path: Path) -> tuple[int, int]:
         return im.size
 
 
+# Obergrenze für gleichzeitig dekodierte Bilder im ganzen Prozess (je Bild > 100 MB RAM) – auch wenn
+# mehrere Anfragen parallel laufen, z.B. nach mehrfachem Neuladen der Seite.
+_slots = threading.BoundedSemaphore(max(1, config.WORKERS))
+
+
+def _limited(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _slots:
+            return fn(*args, **kwargs)
+    return run
+
+
+@_limited
 def pixel_hash(data: bytes | Path) -> str:
     """Kennung des Bildinhalts unabhängig von der Datei: gleiche Pixel (nach EXIF-Drehung)
     und gleiches Farbprofil ergeben denselben Wert – auch wenn sich Metadaten, Dateiname oder
@@ -1127,6 +1142,7 @@ def effective_dpi(w: int, h: int, card: dict) -> float:
     return w * (1 - 2 * fx) / (config.DEFAULT_CARD_W_MM / config.MM_PER_INCH)
 
 
+@_limited
 def make_thumbnail(path: Path, card: dict, out: Path, width_px: int = 360, symbol: dict | None = None) -> dict:
     """Thumbnail (Karte + Bleed, ohne Symbol) erzeugen. Gibt die Bleed-Anteile zurück und mit
     ``symbol`` Platz und Farben, mit denen das Symbol gedruckt würde (``symbol_box``,
@@ -1205,6 +1221,7 @@ def _passthrough(path: Path, card: dict, max_dpi: float | None, card_w_mm: float
     return path, fx, fy
 
 
+@_limited
 def pdf_image(path: Path, card: dict, quality: str, max_dpi: float | None,
               synthetic_bleed_mm: float, card_w_mm: float, card_h_mm: float,
               symbol: dict | None = None) -> tuple[Path | bytes, float, float]:
