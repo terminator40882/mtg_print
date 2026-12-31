@@ -170,6 +170,35 @@ def _geom(profile: dict, cw: float, ch: float) -> _Geom:
                  min(y0, ch - BADGE_BOTTOM_MM - b - ey))
 
 
+def derive(known: dict | None, known_profile: dict, profile: dict, card: dict) -> dict | None:
+    """Platz eines Symbols aus dem gespeicherten Platz eines anderen ableiten, ohne das Bild zu öffnen.
+
+    ``known``: {"box", "ink", "badge"} (Bildanteile, wie in ``card["symbol_places"]``). Geht nur, wenn
+    das bekannte Symbol einfarbig am festen Platz steht und mindestens so breit ist: Dann ist die Fläche
+    des neuen (gleiche Höhe, gleiche rechte Kante) schon geprüft. Sonst (ausgewichen, zweigeteilt,
+    Ellipse, breiteres Symbol) None: Das muss am Bild entschieden werden."""
+    if not known or known.get("badge") or known["ink"]["split"] is not None or known["ink"]["left"] != known["ink"]["right"]:
+        return None
+    ratio = symbols.aspect(profile["shape"]) / symbols.aspect(known_profile["shape"])
+    if ratio > 1 or profile["height_mm"] != known_profile["height_mm"]:
+        return None
+    x0, y0, x1, y1 = known["box"]
+    rot = int(card.get("rotation", 0)) % 360
+    # Achse, auf der die Symbolbreite liegt, und ob seine rechte Kante am größeren Wert steht
+    turned, far = rot in (90, 270), rot in (0, 90)
+    lo, hi = (y0, y1) if turned else (x0, x1)
+    bleed = card["fy"] if turned else card["fx"]
+    # Symbolbreite in mm ist bekannt -> Abstand der rechten Kante zur Schnittkante in mm
+    mm = known_profile["height_mm"] * symbols.aspect(known_profile["shape"]) / (hi - lo)
+    if abs(((1 - bleed - hi) if far else (lo - bleed)) * mm - symbols.SLOT_RIGHT_MM) > STEP_MM / 2:
+        return None                       # ausgewichen
+    if far:
+        lo = round(hi - (hi - lo) * ratio, 4)
+    else:
+        hi = round(lo + (hi - lo) * ratio, 4)
+    return {"box": [x0, lo, x1, hi] if turned else [lo, y0, hi, y1], "ink": dict(known["ink"]), "badge": None}
+
+
 def strip_rect(profile: dict, cw: float, ch: float) -> tuple:
     """Streifen (mm), der für die Entscheidung gebraucht wird."""
     g = _geom(profile, cw, ch)

@@ -381,6 +381,43 @@ _refresh_idle.set()
 _refresh = {"running": False, "done": 0, "total": 0, "failed": []}
 
 
+def _derive_symbols(card: dict) -> bool:
+    """Neue Symbole: Platz aus dem eines schon geprüften ableiten (``symbol_place.derive``), ohne das
+    Bild zu öffnen. True, wenn danach alle wählbaren Symbole bekannt sind."""
+    try:
+        *keys, kind = json.loads(card.get("symbol_key") or "[null]")
+    except ValueError:
+        return False
+    if card.get("detect_v") != DETECT_V or kind != "overlay" or "fx" not in card:
+        return False
+    old = card.get("symbol_places")
+    if old is None:  # Karten bis Version mit nur einem Symbol
+        old = {"goblin": card.get("symbol_box") and {"box": card["symbol_box"], "ink": card["symbol_ink"],
+                                                     "badge": card.get("symbol_badge")}}
+    profiles = symbols.PLACEMENT_PROFILES
+    known = {k: old[k] for k, p in profiles.items() if k in old and symbols.cache_key(p) in keys}
+    places = {}
+    for k, p in profiles.items():
+        if k in known:
+            places[k] = known[k]
+            continue
+        places[k] = next(filter(None, (symbol_place.derive(v, profiles[n], p, card) for n, v in known.items())), None)
+        if places[k] is None:
+            return False
+    card.update(symbol_places=places, symbol_key=_symbol_key())
+    return True
+
+
+def _derive_all_symbols() -> None:
+    sk = _symbol_key()
+    if all(c.get("symbol_key") == sk for c in storage.get_cards().values()):
+        return
+    with storage.cards_lock:
+        cards = storage.get_cards()
+        if sum(_derive_symbols(c) for c in cards.values() if c.get("symbol_key") != sk):
+            storage.save_cards(cards)
+
+
 def _stale_cards() -> list[dict]:
     """Zu analysieren: Karten älterer Versionen und Vorschaubilder mit anderer Symbol-Prüfung."""
     sk = _symbol_key()
@@ -451,6 +488,7 @@ def list_cards():
     cards = storage.get_cards()
     if any(not c.get("phash") for c in cards.values()):
         _dedupe_library()  # Karten älterer Versionen: Pixel-Hash nachrüsten, Duplikate zusammenführen
+    _derive_all_symbols()
     _start_refresh()
     _refresh_idle.wait(REFRESH_WAIT_S)  # wenige Karten: gleich fertig; viele: Liste mit bisherigem Stand
     cards = storage.get_cards()

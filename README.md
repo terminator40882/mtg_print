@@ -414,6 +414,8 @@ Ohne Docker funktioniert alles außer dem Drucken (dafür braucht es CUPS).
   Karten neu. Das läuft im Hintergrund, ein Bild nach dem anderen (etwa 1–2 s je Karte); die
   Oberfläche bleibt benutzbar. Der Stand wird alle 10 Karten gespeichert, Neuladen oder Neustart
   fängt nicht von vorne an.
+  Ein neues Symbol allein löst das nicht aus: Sein Platz wird aus dem eines schon geprüften, breiteren Symbols
+  übernommen. Nur Karten, auf denen dieses ausweicht, zweigeteilt ist oder auf der Ellipse steht, werden neu geprüft.
 - **Karten zu groß/klein** – Kalibrierung durchführen; sicherstellen, dass nicht randlos gedruckt wird.
 - **Seite nur teilweise gedruckt (bricht mitten auf dem Blatt ab):** Das PDF ist dann
   vollständig, aber die Übertragung zum Drucker ist abgerissen. Unter *Drucker →
