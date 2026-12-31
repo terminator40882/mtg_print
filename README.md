@@ -306,6 +306,9 @@ hochgeladenen Bilder werden dabei übernommen statt neu geladen.
 - **Drucken** und PDF in dieser Ansicht geben nur die Rückseiten aus, **links ↔ rechts gespiegelt**,
   oben/unten gleich, ohne Schnittmarken und Beschriftung. Blätter ohne eigene Rückseite werden
   übersprungen; der Dialog nennt die betroffenen Blätter.
+- **Versatz → mm** (nur in dieser Ansicht) schiebt alle Rückseiten im PDF und beim Drucken nach rechts, in
+  0,1-mm-Schritten (Standard **0,6 mm**, negativ = nach links). Gemeint ist rechts auf der bedruckten
+  Rückseite. Der Wert wird im aktiven Druckprofil gespeichert; die Ansicht selbst verschiebt sich nicht.
 
 Ablauf: Vorderseiten drucken → Blätter wie eine Buchseite um die lange Kante wenden (oben bleibt
 oben) → wieder einlegen → auf *Rückseiten* schalten und drucken. Wie herum das Papier in den Drucker

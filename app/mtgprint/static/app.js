@@ -344,11 +344,27 @@ function renderSide() {
     b.setAttribute('aria-pressed', b.dataset.side === S.side);
   });
   $('#sort-double').hidden = !back;
+  $('#back-shift').hidden = !back;
+  $('#back-shift-in').value = backShift();
+  showShiftArrow();
   $('#view-editor').classList.toggle('side-back', back);
   $('[data-action="print-dialog"]').textContent = back ? '🖨 Rückseiten drucken…' : '🖨 Drucken…';
   $('#lib-hint').innerHTML = back
     ? 'Klick = als <b>Rückseite</b> in markierten Slot · Ziehen = Rückseite setzen · Slot hierher ziehen = Rückseite entfernen'
     : 'Klick = in markierten Slot · Ziehen = platzieren · <b>+</b> = anhängen · Slot hierher ziehen = entfernen';
+}
+// Versatz der Rückseiten in mm (+ = rechts), gespeichert im aktiven Druckprofil
+const backShift = () => activePP().layout.back_shift_x;
+const mmTxt = (v) => `${fmt(Math.abs(v))} mm nach ${v < 0 ? 'links' : 'rechts'}`;
+function showShiftArrow() { $('#back-shift-arrow').textContent = Number($('#back-shift-in').value) < 0 ? '←' : '→'; }
+let shiftSave = null;    // laufendes Speichern – PDF/Druck warten darauf
+function saveBackShift() {
+  const inp = $('#back-shift-in');
+  const v = Math.round(Math.min(10, Math.max(-10, Number(inp.value))) * 10) / 10;
+  if (inp.value === '' || !Number.isFinite(v)) { inp.value = backShift(); showShiftArrow(); return; }
+  inp.value = v;
+  showShiftArrow();
+  if (v !== backShift()) shiftSave = Promise.resolve(shiftSave).then(() => updatePP({ layout: { back_shift_x: v } }));
 }
 function setSide(side) {
   if (side === S.side) return;
@@ -767,6 +783,8 @@ function setupEditorEvents() {
 
   $('#symbol-panel').addEventListener('click', (e) => { const b = e.target.closest('[data-symbol]'); if (b) setProjectSymbol(b.dataset.symbol); });
   $('#side-switch').addEventListener('click', (e) => { const b = e.target.closest('[data-side]'); if (b) setSide(b.dataset.side); });
+  $('#back-shift-in').addEventListener('input', showShiftArrow);
+  $('#back-shift-in').addEventListener('change', saveBackShift);
   $('#project-select').addEventListener('change', async (e) => { await flushSave(); openProject(e.target.value); });
   $('#lib-search').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search2').value = S.filter; renderSideLib(); });
   const findIn = $('#find-in');
@@ -1390,6 +1408,7 @@ const backSheets = () => S.project.pages.flatMap((pg, i) => (pg.some(backId) ? [
 
 async function exportPdf(download) {
   await flushSave();
+  await shiftSave;
   const side = S.side;
   const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter(), side }));
   if (!r) return;
@@ -1416,6 +1435,7 @@ async function openPrintDialog(keep = null) {
   const sheets = backSheets();
   if (back && !sheets.length) return toast('Keine Karte in diesem Projekt hat eine eigene Rückseite', 'bad');
   await flushSave();
+  await shiftSave;
   await loadCalibration();
   const pr = await guard(() => api('GET', `/api/printer?project_id=${S.project.id}&printer=${curPrinter()}`));
   if (!pr) return;
@@ -1443,7 +1463,7 @@ async function openPrintDialog(keep = null) {
   if (profActive === 'default') warn += '<div class="alert info">Das Druckprofil ist unkalibriert. Tipp: im Reiter <i>Drucker</i> unter „Kalibrierung“ ein Profil für dieses Papier anlegen.</div>';
   else if (calProf && calProf.paper && calProf.paper !== pkey) warn += `<div class="alert warn">Das Kalibrierprofil „${esc(calProf.name)}“ wurde für „${esc(paperLabel(calProf.paper))}“ angelegt, gedruckt wird auf ${esc(paperLabel(pkey))}.</div>`;
   if (back) warn = `<div class="alert info"><b>Nur Rückseiten, links ↔ rechts gespiegelt.</b> Die Blätter mit den gedruckten Vorderseiten wie eine Buchseite
-      um die lange Kante wenden (oben bleibt oben) und wieder einlegen. Betrifft <b>${sheetsTxt(sheets)}</b>; Blätter ohne eigene Rückseite werden übersprungen.</div>${warn}`;
+      um die lange Kante wenden (oben bleibt oben) und wieder einlegen. Betrifft <b>${sheetsTxt(sheets)}</b>; Blätter ohne eigene Rückseite werden übersprungen.${backShift() ? ` Versatz: <b>${mmTxt(backShift())}</b>.` : ''}</div>${warn}`;
   const k = keep || {};
   const pgSel = k.pages ?? '';
   const optTxt = printOptionsSummary(pr);

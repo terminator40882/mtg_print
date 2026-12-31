@@ -237,12 +237,16 @@ def test_mpcfill_import_job_loads_fronts_and_own_backs_into_new_project(monkeypa
 
 def test_mpcfill_import_job_cancel_creates_no_project(monkeypatch):
     import threading
+    import time
     from mtgprint import mpcfill
     calls, gate = [], threading.Event()
     monkeypatch.setattr(mpcfill, "download_drive_image", _fake_drive(calls, gate))
     with TestClient(app) as c:
         before = len(c.get("/api/projects").json())
         jid = c.post("/api/mpcfill/import", files={"file": ("o.xml", MPC_XML_DL, "text/xml")}).json()["job_id"]
+        end = time.time() + 5
+        while not {"A" * 33, "D" * 33} <= set(calls) and time.time() < end:   # erst abbrechen, wenn beide laufen
+            time.sleep(0.01)
         assert c.post(f"/api/jobs/{jid}/cancel").json()["cancel"] is True
         gate.set()
         j = _wait_job(c, jid)

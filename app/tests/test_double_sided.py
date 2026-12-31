@@ -86,6 +86,48 @@ def test_back_pdf_only_own_backs_mirrored_and_empty_sheets_skipped():
         assert c.post(f"/api/projects/{pid}/pdf", json={"side": "oben"}).status_code == 400
 
 
+def _left_edge(pix, y, color):
+    """x (mm) des ersten Pixels in ``color`` in der Zeile y (mm)."""
+    return next(x for x in range(pix.width) if _near(pix.pixel(x, int(y * pix.height / 297)), color)) * 210 / pix.width
+
+
+def test_back_shift_default_saved_in_profile_and_only_moves_backs():
+    with TestClient(app) as c:
+        pid = c.get("/api/projects").json()[0]["id"]
+        s = c.get("/api/settings").json()
+        pp = s["active_print_profile"]
+        shift = lambda: c.get("/api/settings").json()["print_profiles"][0]["layout"]["back_shift_x"]  # noqa: E731
+        assert shift() == 0.6
+        k = _upload(c, front=_png(RED), back=_png(GREEN))
+        c.put(f"/api/projects/{pid}", json={"pages": [[f"{k['front']}|{k['back']}", *[None] * 8]]})
+
+        def edges():
+            out = []
+            for side, color in (("front", RED), ("back", GREEN)):
+                pdf = c.get(c.post(f"/api/projects/{pid}/pdf", json={"side": side}).json()["url"]).content
+                out.append(_left_edge(fitz.open(stream=pdf, filetype="pdf")[0].get_pixmap(dpi=508), 60, color))  # 20 px/mm
+            return out
+        base = {}
+        for v in (0.0, 0.6, -1.3):
+            r = c.put(f"/api/print-profiles/{pp}", json={"layout": {"back_shift_x": v}})
+            assert r.status_code == 200 and shift() == v
+            base[v] = edges()
+        assert base[0.6][0] == base[0.0][0] == base[-1.3][0]                      # Vorderseite bleibt
+        assert base[0.6][1] - base[0.0][1] == pytest.approx(0.6, abs=0.06)          # + = rechts
+        assert base[-1.3][1] - base[0.0][1] == pytest.approx(-1.3, abs=0.06)
+        c.put(f"/api/print-profiles/{pp}", json={"layout": {"back_shift_x": 0.4499}})
+        assert shift() == 0.4
+        c.put(f"/api/print-profiles/{pp}", json={"layout": {"back_shift_x": 99}})
+        assert shift() == 10
+
+
+def test_old_print_profiles_get_default_back_shift():
+    s = storage.get_settings()
+    s["print_profiles"][0]["layout"].pop("back_shift_x")
+    storage.save_settings(s)
+    assert storage.get_settings()["print_profiles"][0]["layout"]["back_shift_x"] == 0.6
+
+
 def test_landscape_cards_keep_top_on_top_after_turning_the_sheet():
     with TestClient(app) as c:
         s = c.get("/api/settings").json()

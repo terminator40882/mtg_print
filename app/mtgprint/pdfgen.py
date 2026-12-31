@@ -245,15 +245,15 @@ def _new_canvas(path: Path, geo: dict, title: str) -> rl_canvas.Canvas:
 def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | None = None,
                       pages: list[int] | None = None, max_dpi: float | None = None,
                       symbol: dict | None = None, side: str = "front") -> dict:
-    """side "back": nur die eigenen Rückseiten doppelseitiger Karten, links <-> rechts gespiegelt,
-    ohne Schnittmarken und Beschriftung (die stehen auf der Vorderseite).
+    """side "back": nur die eigenen Rückseiten doppelseitiger Karten, links <-> rechts gespiegelt
+    und um ``back_shift_x`` nach rechts geschoben, ohne Schnittmarken und Beschriftung (die stehen auf der Vorderseite).
     max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken.
     symbol: aktives Symbol-Profil (symbols.get_profile) für den Rand unten rechts."""
     layout = normalize_layout(project.get("layout"))
     geo = geometry(layout)
     back = side == "back"
     if back:
-        geo = mirror_geometry(geo)
+        geo = mirror_geometry(geo, layout["back_shift_x"])
     all_pages = [[split_slot(s)[1 if back else 0] for s in page] for page in project.get("pages", [])]
     indices = pages if pages is not None else list(range(len(all_pages)))
     indices = [i for i in indices if 0 <= i < len(all_pages)]

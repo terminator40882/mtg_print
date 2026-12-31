@@ -136,7 +136,7 @@ def _sanitize(s: dict) -> dict:
 PAPER_PRESET_KEYS = ("paper", "borderless", "rotate_cards", "cols", "rows")
 # Layoutwerte, die das Druckprofil festlegt (Schnitt, Kartengröße, Bleed, Versatz, Ausgabe)
 PROFILE_LAYOUT_KEYS = ("cut_marks", "cut_mark_len", "cut_mark_width", "cut_mark_gap", "card_w", "card_h",
-                       "outer_bleed", "synthetic_bleed", "offset_x", "offset_y", "page_label")
+                       "outer_bleed", "synthetic_bleed", "offset_x", "offset_y", "page_label", "back_shift_x")
 QUALITIES = {"high": "1200 DPI (Standard)", "original": "Original (verlustfrei, große PDFs)",
              "standard": "600 DPI (kleinere PDFs)"}
 MIGRATED_PROFILE_ID = "pp-default"
