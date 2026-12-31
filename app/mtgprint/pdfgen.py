@@ -14,7 +14,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
 from . import calibration, config, imaging
-from .layout import geometry, normalize_layout
+from .layout import geometry, mirror_geometry, normalize_layout, split_slot
 
 PT = 72.0 / 25.4  # PDF-Punkte pro mm
 
@@ -88,13 +88,13 @@ class Page:
         c.drawImage(reader, self.X(ix), self.Y(iy + ih), iw * PT, ih * PT, mask=None)
         c.restoreState()
 
-    def clip_image_rotated(self, reader, center, iw, ih, clip_rect, radius=0.0):
-        """Bild (hochkant iw x ih) um 90° gegen den Uhrzeigersinn gedreht um center zeichnen."""
+    def clip_image_rotated(self, reader, center, iw, ih, clip_rect, radius=0.0, angle=90):
+        """Bild (hochkant iw x ih) um angle° gegen den Uhrzeigersinn gedreht um center zeichnen."""
         c = self.c
         c.saveState()
         self._clip(clip_rect, radius)
         c.translate(self.X(center[0]), self.Y(center[1]))
-        c.rotate(90)
+        c.rotate(angle)
         c.drawImage(reader, -iw / 2 * PT, -ih / 2 * PT, iw * PT, ih * PT, mask=None)
         c.restoreState()
 
@@ -229,7 +229,7 @@ def draw_card(pg: Page, slot: dict, entry: tuple):
     radius = bleed_radius(slot, (l, r, t, btm))
     if rotated:
         center = (slot["x"] + slot["w"] / 2, slot["y"] + slot["h"] / 2)
-        pg.clip_image_rotated(reader, center, img_w, img_h, clip, radius)
+        pg.clip_image_rotated(reader, center, img_w, img_h, clip, radius, -90 if slot.get("back") else 90)
     else:
         pg.clip_image(reader, (slot["x"] - ax, slot["y"] - ay, img_w, img_h), clip, radius)
 
@@ -244,12 +244,17 @@ def _new_canvas(path: Path, geo: dict, title: str) -> rl_canvas.Canvas:
 
 def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | None = None,
                       pages: list[int] | None = None, max_dpi: float | None = None,
-                      symbol: dict | None = None) -> dict:
-    """max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken.
+                      symbol: dict | None = None, side: str = "front") -> dict:
+    """side "back": nur die eigenen Rückseiten doppelseitiger Karten, links <-> rechts gespiegelt,
+    ohne Schnittmarken und Beschriftung (die stehen auf der Vorderseite).
+    max_dpi: zusätzliche Obergrenze, z.B. die Rasterauflösung des Druckers beim Drucken.
     symbol: aktives Symbol-Profil (symbols.get_profile) für den Rand unten rechts."""
     layout = normalize_layout(project.get("layout"))
     geo = geometry(layout)
-    all_pages = project.get("pages", [])
+    back = side == "back"
+    if back:
+        geo = mirror_geometry(geo)
+    all_pages = [[split_slot(s)[1 if back else 0] for s in page] for page in project.get("pages", [])]
     indices = pages if pages is not None else list(range(len(all_pages)))
     indices = [i for i in indices if 0 <= i < len(all_pages)]
     c = _new_canvas(out, geo, project.get("name", "MTG Proxies"))
@@ -269,11 +274,12 @@ def build_project_pdf(project: dict, cards: dict, out: Path, profile: dict | Non
                 continue
             draw_card(pg, slot, entry)
             n_cards += 1
-        draw_cut_marks(pg, geo, layout)
-        label = f"{project.get('name', '')} · Seite {pi + 1}/{len(all_pages)}"
-        if profile and profile.get("id") != "default":
-            label += f" · Kalibrierung: {profile.get('name', '')}"
-        draw_label(pg, geo, layout, label)
+        if not back:
+            draw_cut_marks(pg, geo, layout)
+            label = f"{project.get('name', '')} · Seite {pi + 1}/{len(all_pages)}"
+            if profile and profile.get("id") != "default":
+                label += f" · Kalibrierung: {profile.get('name', '')}"
+            draw_label(pg, geo, layout, label)
         _end_page(c)
     if not indices:
         pg = Page(c, geo["page_h"])

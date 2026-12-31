@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, calibration, config, imaging, jobs, mpcfill, pdfgen, printer, storage, symbol_place, symbols
-from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, geometry, normalize_layout, paper_key, reflow, slots_per_page
+from .layout import PRESETS, SPACING_LAYOUTS, SPACING_MODES, apply_spacing, double_sided_first, geometry, join_slot, normalize_layout, paper_key, reflow, slots_per_page, split_slot
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("mtgprint")
@@ -630,7 +630,8 @@ def put_project(pid: str, payload: dict = Body(...)):
         cards = storage.get_cards()
         pages = []
         for page in payload["pages"]:
-            pages.append([s if (s and s in cards) else None for s in page])
+            sides = [split_slot(s) for s in page]
+            pages.append([join_slot(f, b if b in cards else None) if f in cards else None for f, b in sides])
         p["pages"] = pages
     return _project_out(storage.save_project(p))
 
@@ -674,7 +675,14 @@ def _cleanup_exports(keep: int = 40):
 
 def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tuple[Path, dict, dict]:
     p = storage.get_project(pid)
+    side = payload.get("side") or "front"
+    if side not in ("front", "back"):
+        raise ValueError("Unbekannte Blattseite")
     pages = parse_pages(payload.get("pages"), len(p["pages"]))
+    if side == "back":  # Blätter ohne eigene Rückseite müssen nicht noch einmal durch den Drucker
+        pages = [i for i in pages if any(split_slot(s)[1] for s in p["pages"][i])]
+        if not pages:
+            raise ValueError("Die ausgewählten Seiten enthalten keine Karten mit eigener Rückseite")
     s = storage.get_settings()
     printer_id = _pid(payload.get("printer"), s)
     profile = None
@@ -682,11 +690,13 @@ def _render_project(pid: str, payload: dict, max_dpi: float | None = None) -> tu
         profile = storage.get_profile(payload.get("profile_id"), printer_id)
     cards = storage.get_cards()
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    suffix = "" if profile and profile["id"] != "default" else "_unkalibriert"
+    suffix = "_Rueckseiten" if side == "back" else ""
+    suffix += "" if profile and profile["id"] != "default" else "_unkalibriert"
     out = config.EXPORTS_DIR / f"{_slug(p['name'])}_{stamp}{suffix}.pdf"
     render = {**p, "layout": storage.effective_layout(p["layout"], s)}
     result = pdfgen.build_project_pdf(render, cards, out, profile, pages, max_dpi=max_dpi,
-                                      symbol=symbols.project_symbol(p.get("symbol")))
+                                      symbol=symbols.project_symbol(p.get("symbol")), side=side)
+    result["sheets"] = [i + 1 for i in pages]
     _cleanup_exports()
     return out, result, p
 
@@ -718,7 +728,8 @@ def project_print(pid: str, payload: dict = Body(default={})):
     out, result, p = _render_project(pid, {**payload, "printer": printer_id}, max_dpi=dpi)
     if result["cards"] == 0:
         raise ValueError("Die ausgewählten Seiten enthalten keine Karten")
-    job = printer.print_pdf(out, opts, payload.get("copies", 1), title=p["name"], pid=printer_id)
+    title = p["name"] + (" (Rückseiten)" if payload.get("side") == "back" else "")
+    job = printer.print_pdf(out, opts, payload.get("copies", 1), title=title, pid=printer_id)
     return {**result, "job": job, "options": opts, "printer": printer_id, "printer_label": label,
             "url": f"/api/exports/{out.name}"}
 
@@ -797,14 +808,19 @@ def import_mpcfill(pid: str, file: UploadFile = File(...), download_missing: boo
 
 @app.post("/api/mpcfill/import")
 def mpcfill_import_start(file: UploadFile = File(...), bleed_mode: str = Form("mpc")):
-    """MPC-Fill-XML: alle Vorderseiten laden (Bibliothek oder Google Drive) und in ein neues
-    Projekt setzen – im Hintergrund, Fortschritt über ``GET /api/jobs/{id}``."""
+    """MPC-Fill-XML: alle Vorderseiten und die eigenen Rückseiten doppelseitiger Karten laden
+    (Bibliothek oder Google Drive) und in ein neues Projekt setzen, doppelseitige zuerst – im
+    Hintergrund, Fortschritt über ``GET /api/jobs/{id}``."""
     order = mpcfill.parse_order(file.file.read())
-    seq = mpcfill.front_sequence(order)
+    seq = mpcfill.card_sequence(order)
     if not seq:
         raise ValueError("Die MPC-Fill-Bestellung enthält keine Vorderseiten.")
     name = re.sub(r"\.xml$", "", Path(file.filename or "").name, flags=re.I).strip() or "MPC-Fill-Bestellung"
-    unique = list({e["id"] or f"#{i}": e for i, e in enumerate(order["fronts"])}.values())
+    backs = [{**e, "back": True} for e in mpcfill.own_backs(order)]
+    unique: dict[str, dict] = {}
+    for i, e in enumerate(order["fronts"] + backs):
+        unique.setdefault(e["id"] or f"#{i}", e)
+    unique = list(unique.values())
     jid = jobs.create("mpcfill", total=len(unique), name=name, downloaded=0, reused=0, failed=[],
                       steps_total=len(unique), steps_done=0, phase="start")
     if bleed_mode not in imaging.BLEED_MODES:
@@ -819,12 +835,19 @@ def _mpc_label(e: dict) -> str:
     return Path(e["name"]).stem if e["name"] else (e["id"] or "?")
 
 
-def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bleed_mode: str) -> None:
+def _mpc_side_label(e: dict, back: bool) -> str:
+    return _mpc_label(e) + (" (Rückseite)" if back else "")
+
+
+def _mpc_import_job(jid: str, name: str, seq: list[tuple[dict, dict | None]], unique: list[dict], bleed_mode: str) -> None:
     """Fortschritt in Schritten: eine zu ladende Karte zählt 2 (geladen, aufbereitet), eine Karte
     aus der Bibliothek 1. Jedes fertige Bild wird sofort gespeichert – auch bei Abbruch/Fehler."""
     try:
         cards = storage.get_cards()
         mapping = mpcfill.match_cards([e for e in unique if e["id"]], cards)
+        for front, back in seq:  # Vorder- und Rückseite heißen gleich: nicht über den Namen verwechseln
+            if back and back["id"] != front["id"] and mapping.get(back["id"]) == mapping.get(front["id"]):
+                mapping[back["id"]] = None
         reused = [e for e in unique if mapping.get(e["id"])]
         todo = [e for e in unique if not mapping.get(e["id"])]
         jobs.update(jid, steps_total=len(reused) + 2 * len(todo), phase="load")
@@ -880,7 +903,7 @@ def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bl
                 return e, _commit_cards(new=[card]).get(card["id"], card["id"])  # sofort sichern
             except Exception as ex:  # noqa: BLE001 – Fehler je Karte melden, Rest weiter laden
                 log.warning("MPC-Fill: %s (%s) nicht geladen: %s", label, e["id"], ex)
-                jobs.append(jid, "failed", {"name": label, "error": str(ex)})
+                jobs.append(jid, "failed", {"name": _mpc_side_label(e, bool(e.get("back"))), "error": str(ex)})
                 return e, None
             finally:
                 jobs.incr(jid, "steps_done", 2 - steps)
@@ -896,15 +919,23 @@ def _mpc_import_job(jid: str, name: str, seq: list[dict], unique: list[dict], bl
             jobs.update(jid, state="cancelled", current="")
             return
         jobs.update(jid, phase="project", current="Projekt wird angelegt …")
-        ids = [mapping.get(e["id"]) for e in seq]
-        missing = sorted({_mpc_label(e) for e, cid in zip(seq, ids) if not cid})
-        ids = [c for c in ids if c]
+        missing, ids = set(), []
+        for front, back in seq:
+            cid, bid = mapping.get(front["id"]), mapping.get(back["id"]) if back else None
+            if not cid:
+                missing.add(_mpc_side_label(front, False))
+            if back and not bid:
+                missing.add(_mpc_side_label(back, True))
+            ids.append(join_slot(cid, bid))
+        missing = sorted(missing)
+        ids = double_sided_first(ids)
         project = storage.create_project(name)
         _place(project, ids)
         project = storage.save_project(project)
         j = jobs.get(jid) or {}
         jobs.update(jid, state="done", current="", result={
             "project_id": project["id"], "project_name": project["name"], "placed": len(ids),
+            "double_sided": sum(1 for s in ids if split_slot(s)[1]),
             "missing": missing, "downloaded": j.get("downloaded", 0), "reused": j.get("reused", 0)})
     except Exception as ex:  # noqa: BLE001
         log.exception("MPC-Fill-Import fehlgeschlagen")

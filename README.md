@@ -271,25 +271,43 @@ wählen) – das genügt:
 
 - Ein Fortschrittsfenster sperrt die Oberfläche, bis das neue Projekt offen ist. Es zeigt die
   Phasen *Bilder werden hochgeladen* (nur mit mitgezogenen Bildern; Balken nach übertragenen
-  Bytes, gestreift solange der Server aufbereitet) → *Vorderseiten werden geladen* (Karten x / y,
+  Bytes, gestreift solange der Server aufbereitet) → *Kartenbilder werden geladen* (Bilder x / y,
   je Karte „Lädt von Google Drive“ / „Bereitet auf“, Zähler geladen / aus der Bibliothek /
   fehlgeschlagen) → *Projekt wird angelegt / geöffnet*.
 - *Abbrechen* geht in jeder Phase: Es entsteht kein Projekt, aber alle bis dahin geladenen
   Bilder bleiben in der Bibliothek gespeichert (jedes Bild wird sofort gesichert; laufende
   Downloads bzw. ein schon übertragenes Paket werden noch fertig gespeichert).
-- Geladen werden **nur die Vorderseiten** – Rückseiten und Cardback nicht – und immer im
-  **MPC-Fill-Format** (Padding „MPC“), auch Bilder aus der Bibliothek, die dazu gehören.
+- Geladen werden alle **Vorderseiten** und die **eigenen Rückseiten doppelseitiger Karten** – die
+  Standard-Rückseite (Cardback) nicht – und immer im **MPC-Fill-Format**
+  (Padding „MPC“), auch Bilder aus der Bibliothek, die dazu gehören.
 - Bilder, die schon in der Bibliothek liegen (Drive-ID oder Name im Dateinamen), werden
   übernommen; alle anderen lädt der Server von Google Drive (4 gleichzeitig, mit Wiederholung).
 - Danach entsteht ein **neues Projekt** mit dem Namen der XML-Datei (ohne „.xml“), die Karten in
-  Reihenfolge und Anzahl der Bestellung. Es wird gleich geöffnet.
+  Reihenfolge und Anzahl der Bestellung, **doppelseitige Karten zuerst**. Es wird gleich geöffnet.
 - Karten, die nicht geladen werden konnten, werden mit Grund aufgelistet.
 - Bei *Abbrechen* entsteht kein Projekt; schon geladene Bilder bleiben in der Bibliothek.
 - Voraussetzung: Der Server hat Internetzugang zu Google Drive.
 
 Werden Bilder und XML zusammen gezogen, werden erst die Bilder hochgeladen (ohne eigenen
-Upload-Dialog) und danach wie oben die Vorderseiten in ein neues Projekt gesetzt – die
+Upload-Dialog) und danach wie oben die Karten in ein neues Projekt gesetzt – die
 hochgeladenen Bilder werden dabei übernommen statt neu geladen.
+
+**Doppelseitige Karten:** Über den Bögen schaltet *Vorderseiten / Rückseiten* die Ansicht um.
+
+- *Rückseiten* zeigt dieselben Blätter, jede Karte bleibt an ihrer Stelle. Zu sehen sind nur eigene
+  Rückseiten; Karten mit Standard-Rückseite bleiben leer (nur der Name der Vorderseite steht da).
+- Der Knopf *Doppelseitige nach vorne* (nur in dieser Ansicht) setzt alle Karten mit eigener Rückseite
+  auf die ersten Seiten und schließt Lücken. Beim XML-Import passiert das automatisch.
+- Rückseite von Hand setzen: in der Ansicht *Rückseiten* einen Slot markieren und links die Karte
+  anklicken (oder auf den Slot ziehen). Entf bzw. *Rückseite entfernen* stellt die Standard-Rückseite
+  wieder her. Die Rückseite bleibt beim Verschieben, Kopieren und Sortieren bei ihrer Karte.
+- **Drucken** und PDF in dieser Ansicht geben nur die Rückseiten aus, **links ↔ rechts gespiegelt**,
+  oben/unten gleich, ohne Schnittmarken und Beschriftung. Blätter ohne eigene Rückseite werden
+  übersprungen; der Dialog nennt die betroffenen Blätter.
+
+Ablauf: Vorderseiten drucken → Blätter wie eine Buchseite um die lange Kante wenden (oben bleibt
+oben) → wieder einlegen → auf *Rückseiten* schalten und drucken. Wie herum das Papier in den Drucker
+gehört, vorher einmal mit einem Normalpapier-Blatt testen.
 
 **Neueste Karten zuerst:** Die Kartenliste links im Layout und die Kartenbibliothek zeigen die
 zuletzt hinzugefügten Bilder oben links.

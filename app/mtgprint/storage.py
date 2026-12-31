@@ -11,7 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import calibration, config, symbols
-from .layout import DEFAULT_LAYOUT, PRESETS, SPACING_MODES, apply_spacing, normalize_layout, reflow, slots_per_page
+from .layout import DEFAULT_LAYOUT, PRESETS, SPACING_MODES, apply_spacing, join_slot, normalize_layout, reflow, slots_per_page, split_slot
 
 _lock = threading.RLock()
 # Für Lesen-Ändern-Schreiben der Kartenbibliothek (cards.json): parallele Uploads/Importe
@@ -443,8 +443,8 @@ def delete_project(pid: str) -> None:
 
 
 def replace_cards_in_projects(mapping: dict[str, str | None]) -> int:
-    """Karten-IDs in allen Projekten ersetzen (``None`` = Slot leeren). Gibt die Anzahl
-    geänderter Slots zurück."""
+    """Karten-IDs in allen Projekten ersetzen (``None`` = Slot leeren bzw. Rückseite entfernen).
+    Gibt die Anzahl geänderter Slots zurück."""
     n = 0
     if not mapping:
         return 0
@@ -454,8 +454,9 @@ def replace_cards_in_projects(mapping: dict[str, str | None]) -> int:
             changed = False
             for page in p["pages"]:
                 for i, s in enumerate(page):
-                    if s in mapping:
-                        page[i] = mapping[s]
+                    front, back = split_slot(s)
+                    if front in mapping or back in mapping:
+                        page[i] = join_slot(mapping.get(front, front), mapping.get(back, back))
                         changed = True
                         n += 1
             if changed:

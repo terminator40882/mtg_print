@@ -17,6 +17,7 @@ const S = {
   busy: false,          // MPC-Fill-Import läuft (UI gesperrt)
   history: [], future: [],
   view: 'editor',
+  side: 'front',        // Blattseite im Layout: 'front' | 'back' (eigene Rückseiten)
   filter: '',
   libSel: new Set(),
   zoom: 1,
@@ -171,7 +172,7 @@ async function loadProjects() {
 async function openProject(id, keepHistory = false) {
   const p = await api('GET', `/api/projects/${id}`);
   setProject(p);
-  if (!keepHistory) { S.history = []; S.future = []; }
+  if (!keepHistory) { S.history = []; S.future = []; S.side = 'front'; }
   if (!S.sel || S.sel.p >= p.pages.length) S.sel = { p: 0, s: 0 };
   renderEditor();
 }
@@ -227,6 +228,22 @@ async function saveNow() {
 async function flushSave() { if (saveTimer) await saveNow(); }
 
 const flat = () => S.project.pages.flat();
+// Slot = "<Karten-ID>" oder "<Karten-ID>|<ID der eigenen Rückseite>" (doppelseitige Karte)
+const frontId = (slot) => (slot ? slot.split('|')[0] : null);
+const backId = (slot) => (slot && slot.split('|')[1]) || null;
+const withBack = (slot, back) => (back ? `${frontId(slot)}|${back}` : frontId(slot));
+const isBack = () => S.side === 'back';
+const shownId = (slot) => (isBack() ? backId(slot) : frontId(slot));   // Karte der angezeigten Blattseite
+// Rückseite einer Karte setzen (null = Standard-Rückseite)
+function setBack(p, s, id) {
+  const slot = S.project.pages[p][s];
+  if (!slot) return toast('Hier liegt keine Karte – zuerst in der Ansicht „Vorderseiten“ eine einsetzen', 'bad');
+  if (backId(slot) !== id) mutate((pg) => { pg[p][s] = withBack(slot, id); });
+}
+// Slot leeren; in der Rückseiten-Ansicht nur die Rückseite entfernen
+function clearSlot(p, s) {
+  if (isBack()) { if (backId(S.project.pages[p][s])) setBack(p, s, null); } else mutate((pg) => { pg[p][s] = null; });
+}
 function fromFlat(list) {
   const per = S.geo.slots.length;
   while (list.length && list[list.length - 1] == null) list.pop();
@@ -250,6 +267,7 @@ function appendCards(ids) {
 }
 function placeInSelected(cardId) {
   if (!S.sel) S.sel = { p: 0, s: 0 };
+  if (isBack()) return setBack(S.sel.p, S.sel.s, frontId(cardId));
   const per = S.geo.slots.length;
   mutate((pages) => {
     pages[S.sel.p][S.sel.s] = cardId;
@@ -282,11 +300,32 @@ function pxPerMm() { return (420 * S.zoom) / S.geo.page_w; }
 function renderEditor() {
   if (!S.project) return;
   renderProjectSelect();
+  renderSide();
   renderSideLib();
   renderPages();
   renderSummary();
   renderSlotPanel();
   renderSymbolPanel();
+}
+
+// Umschalter Vorderseiten / Rückseiten über den Bögen
+function renderSide() {
+  const back = isBack();
+  $$('#side-switch [data-side]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.side === S.side);
+    b.setAttribute('aria-pressed', b.dataset.side === S.side);
+  });
+  $('#sort-double').hidden = !back;
+  $('#view-editor').classList.toggle('side-back', back);
+  $('[data-action="print-dialog"]').textContent = back ? '🖨 Rückseiten drucken…' : '🖨 Drucken…';
+  $('#lib-hint').innerHTML = back
+    ? 'Klick = als <b>Rückseite</b> in markierten Slot · Ziehen = Rückseite setzen · Slot hierher ziehen = Rückseite entfernen'
+    : 'Klick = in markierten Slot · Ziehen = platzieren · <b>+</b> = anhängen · Slot hierher ziehen = entfernen';
+}
+function setSide(side) {
+  if (side === S.side) return;
+  S.side = side;
+  renderEditor();
 }
 
 // Symbol unten rechts: pro Projekt ("none" | "goblin"); Vorschau blendet es über das Kartenbild
@@ -317,7 +356,7 @@ function renderProjectSelect() {
 
 function usageCounts() {
   const counts = {};
-  flat().forEach((id) => { if (id) counts[id] = (counts[id] || 0) + 1; });
+  flat().forEach((slot) => [frontId(slot), backId(slot)].forEach((id) => { if (id) counts[id] = (counts[id] || 0) + 1; }));
   return counts;
 }
 
@@ -395,10 +434,10 @@ function renderPages() {
   const sym = projectSymbol();
   const W = g.page_w * k, H = g.page_h * k;
   const html = S.project.pages.map((page, pi) => {
-    const filled = page.filter(Boolean).length;
+    const filled = page.filter(shownId).length;
     let inner = '';
     g.slots.forEach((slot, si) => {
-      const id = page[si];
+      const id = shownId(page[si]);
       const card = id ? S.cardMap[id] : null;
       if (card) {
         const v = visRect(slot, card);
@@ -408,12 +447,15 @@ function renderPages() {
       }
       const sel = S.sel && S.sel.p === pi && S.sel.s === si ? 'sel' : '';
       const low = card && card.dpi < 300 ? `<span class="lowdpi" title="Effektive Auflösung">${card.dpi} DPI</span>` : '';
-      inner += `<div class="slot-hit ${card ? '' : 'empty'} ${sel}" data-p="${pi}" data-s="${si}" draggable="${card ? 'true' : 'false'}"
+      // Rückseiten-Ansicht: Karte mit Standard-Rückseite bleibt leer, nur der Name der Vorderseite steht da
+      const front = isBack() && !id && page[si] ? S.cardMap[frontId(page[si])] : null;
+      const free = front ? `${si + 1}<small>${esc(front.name)}</small>` : si + 1;
+      inner += `<div class="slot-hit ${card ? '' : 'empty'} ${front ? 'no-back' : ''} ${sel}" data-p="${pi}" data-s="${si}" draggable="${card ? 'true' : 'false'}"
         style="left:${slot.x * k}px;top:${slot.y * k}px;width:${slot.w * k}px;height:${slot.h * k}px">
-        ${card ? `<div class="lbl">${si + 1} · ${esc(card.name)}</div>${low}` : (id ? '<small>fehlt</small>' : si + 1)}</div>`;
+        ${card ? `<div class="lbl">${si + 1} · ${esc(card.name)}</div>${low}` : (id ? '<small>fehlt</small>' : free)}</div>`;
     });
     // Schnittmarken (wie im PDF) – die Vorschau zeigt nur Linien, die auch gedruckt werden
-    if (lay.cut_marks && !lay.hide_cut_marks) {
+    if (lay.cut_marks && !lay.hide_cut_marks && !isBack()) {
       const off = g.outer_bleed + lay.cut_mark_gap, len = lay.cut_mark_len;
       const top = g.grid.y - off, bot = g.grid.y + g.grid.h + off, left = g.grid.x - off, right = g.grid.x + g.grid.w + off;
       const lw = Math.max(1, lay.cut_mark_width * k);
@@ -433,7 +475,7 @@ function renderPages() {
         <button class="btn" data-page-act="up" data-p="${pi}" title="Nach vorne">↑</button>
         <button class="btn" data-page-act="down" data-p="${pi}" title="Nach hinten">↓</button>
         <button class="btn" data-page-act="dup" data-p="${pi}" title="Seite duplizieren">⧉</button>
-        <button class="btn" data-page-act="clear" data-p="${pi}" title="Seite leeren">⌫</button>
+        <button class="btn" data-page-act="clear" data-p="${pi}" title="${isBack() ? 'Alle Rückseiten dieser Seite entfernen' : 'Seite leeren'}">⌫</button>
         <button class="btn" data-page-act="del" data-p="${pi}" title="Seite löschen">🗑</button></div>
       <div class="page ${S.sel && S.sel.p === pi ? 'current' : ''}" style="width:${W}px;height:${H}px" data-page="${pi}">${inner}</div></div>`;
   }).join('');
@@ -467,7 +509,8 @@ function applyFind() {
   FIND.hits = [];
   $$('#pages .slot-hit').forEach((el) => {
     const p = +el.dataset.p, s = +el.dataset.s;
-    const hit = !!q && cardMatches(S.cardMap[S.project.pages[p] && S.project.pages[p][s]], q);
+    const slot = S.project.pages[p] && S.project.pages[p][s];
+    const hit = !!q && [frontId(slot), backId(slot)].some((id) => cardMatches(S.cardMap[id], q));
     if (hit) FIND.hits.push({ p, s });
     el.classList.toggle('hit', hit);
     el.classList.toggle('miss', !!q && !hit);
@@ -501,6 +544,7 @@ function closeFind() {
 
 function renderSummary() {
   const n = flat().filter(Boolean).length;
+  const dbl = flat().filter(backId).length;
   const g = S.geo;
   const lay = S.project.layout;
   let warn = g.fits ? '' : '<div class="alert warn wide">Raster + Bleed passt nicht aufs Papier! Im Druckprofil (Reiter <i>Drucker</i>) ein anderes Papier oder einen anderen Abstand wählen.</div>';
@@ -510,6 +554,7 @@ function renderSummary() {
   $('#project-summary').innerHTML = `
     <div class="k"><b>${n}</b><span>Karten</span></div>
     <div class="k"><b>${S.project.pages.length}</b><span>Seiten</span></div>
+    ${dbl || isBack() ? `<div class="k wide"><b>${dbl}</b><span>doppelseitig (eigene Rückseite)</span></div>` : ''}
     <div class="k wide"><span>Papier</span> <b style="font-size:14px">${paperTxt}</b></div>
     <div class="k wide" data-goto-printer title="Druckprofil im Reiter Drucker bearbeiten" style="cursor:pointer"><span>Druckprofil</span> <b style="font-size:14px" title="${esc(pp ? ppSummary(pp) : '')}">${esc(pp ? pp.name : '–')}</b></div>${warn}`;
 }
@@ -517,19 +562,28 @@ function renderSummary() {
 function renderSlotPanel() {
   const box = $('#slot-panel');
   if (!S.sel || !S.project.pages[S.sel.p]) { box.innerHTML = '<div class="muted">Kein Slot gewählt</div>'; return; }
-  const id = S.project.pages[S.sel.p][S.sel.s];
+  const slot = S.project.pages[S.sel.p][S.sel.s];
+  const back = isBack();
+  const id = shownId(slot);
   const card = id ? S.cardMap[id] : null;
-  const head = `<div class="muted" style="margin-bottom:6px">Seite ${S.sel.p + 1} · Slot ${S.sel.s + 1}</div>`;
+  const head = `<div class="muted" style="margin-bottom:6px">Seite ${S.sel.p + 1} · Slot ${S.sel.s + 1}${back ? ' · Rückseite' : ''}</div>`;
+  const front = S.cardMap[frontId(slot)], own = S.cardMap[backId(slot)];
+  if (!card && back) {
+    box.innerHTML = head + (front
+      ? `<div class="hint"><b>${esc(front.name)}</b> hat die Standard-Rückseite. Karte links anklicken, um sie als eigene Rückseite zu setzen.</div>`
+      : '<div class="hint">Leerer Slot. Karten werden in der Ansicht „Vorderseiten“ eingesetzt.</div>');
+    return;
+  }
   if (!card) {
     box.innerHTML = head + '<div class="hint">Leerer Slot. Karte links anklicken, um sie hier einzusetzen (danach springt die Auswahl automatisch weiter).</div>';
     return;
   }
   const warns = [...cardWarnings(card), ...cardNotes(card)].map((w) => `<span class="badge ${w.cls}">${esc(w.text)}</span>`).join(' ');
   box.innerHTML = head + `<div class="slotinfo">${thumbHTML(card)}<div class="meta"><b>${esc(card.name)}</b>
-      ${card.w}×${card.h}px · ${card.dpi} DPI<br>Padding: ${esc(S.info.bleed_modes[card.bleed_mode] || card.bleed_mode)}<br>${warns}</div></div>
+      ${card.w}×${card.h}px · ${card.dpi} DPI<br>Padding: ${esc(S.info.bleed_modes[card.bleed_mode] || card.bleed_mode)}<br>${back ? `Vorderseite: ${esc(front ? front.name : 'fehlt')}<br>` : own ? `Rückseite: ${esc(own.name)}<br>` : ''}${warns}</div></div>
     <div class="btn-col" style="margin-top:8px">
-      <div class="btn-row"><button class="btn small" data-slot-act="dup">Duplizieren</button><button class="btn small" data-slot-act="fill">Seite füllen</button></div>
-      <div class="btn-row"><button class="btn small" data-slot-act="edit">Bild-Einstellungen</button><button class="btn small danger-ghost" data-slot-act="clear">Leeren</button></div>
+      ${back ? '' : '<div class="btn-row"><button class="btn small" data-slot-act="dup">Duplizieren</button><button class="btn small" data-slot-act="fill">Seite füllen</button></div>'}
+      <div class="${back ? 'btn-col' : 'btn-row'}"><button class="btn small" data-slot-act="edit">Bild-Einstellungen</button><button class="btn small danger-ghost" data-slot-act="clear">${back ? 'Rückseite entfernen' : 'Leeren'}</button></div>
     </div>`;
 }
 
@@ -600,7 +654,7 @@ function setupEditorEvents() {
   });
   pages.addEventListener('dblclick', (e) => {
     const s = slotFromEl(e.target);
-    if (s) { const id = S.project.pages[s.p][s.s]; if (id) openCardDetail(id); }
+    if (s) { const id = shownId(S.project.pages[s.p][s.s]); if (id) openCardDetail(id); }
   });
   pages.addEventListener('dragstart', (e) => {
     const s = slotFromEl(e.target);
@@ -630,7 +684,8 @@ function setupEditorEvents() {
     e.stopPropagation();
     if (cardId) {
       S.sel = to;
-      mutate((pg) => { pg[to.p][to.s] = cardId; });
+      if (isBack()) setBack(to.p, to.s, cardId);
+      else mutate((pg) => { pg[to.p][to.s] = cardId; });
     } else {
       const [fp, fs] = from.split(':').map(Number);
       if (fp === to.p && fs === to.s) return;
@@ -668,7 +723,7 @@ function setupEditorEvents() {
     if (!from) return;
     e.preventDefault();
     const [fp, fs] = from.split(':').map(Number);
-    mutate((pg) => { pg[fp][fs] = null; });
+    clearSlot(fp, fs);
   });
 
   $('#slot-panel').addEventListener('click', (e) => {
@@ -676,13 +731,14 @@ function setupEditorEvents() {
     if (!b || !S.sel) return;
     const { p, s } = S.sel;
     const id = S.project.pages[p][s];
-    if (b.dataset.slotAct === 'clear') mutate((pg) => { pg[p][s] = null; });
+    if (b.dataset.slotAct === 'clear') clearSlot(p, s);
     if (b.dataset.slotAct === 'dup') duplicateSlot(p, s);
     if (b.dataset.slotAct === 'fill') mutate((pg) => { pg[p] = pg[p].map(() => id); });
-    if (b.dataset.slotAct === 'edit') openCardDetail(id);
+    if (b.dataset.slotAct === 'edit') openCardDetail(shownId(id));
   });
 
   $('#symbol-panel').addEventListener('click', (e) => { const b = e.target.closest('[data-symbol]'); if (b) setProjectSymbol(b.dataset.symbol); });
+  $('#side-switch').addEventListener('click', (e) => { const b = e.target.closest('[data-side]'); if (b) setSide(b.dataset.side); });
   $('#project-select').addEventListener('change', async (e) => { await flushSave(); openProject(e.target.value); });
   $('#lib-search').addEventListener('input', (e) => { S.filter = e.target.value; $('#lib-search2').value = S.filter; renderSideLib(); });
   const findIn = $('#find-in');
@@ -723,9 +779,9 @@ function setupEditorEvents() {
       return;
     }
     const { p, s } = S.sel;
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); mutate((pg) => { pg[p][s] = null; }); }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); clearSlot(p, s); }
     if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSlot(p, s); }
-    if (ctrl && e.key.toLowerCase() === 'c') { S.clipboard = S.project.pages[p][s]; if (S.clipboard) toast('Karte kopiert'); }
+    if (ctrl && e.key.toLowerCase() === 'c') { S.clipboard = isBack() ? backId(S.project.pages[p][s]) : S.project.pages[p][s]; if (S.clipboard) toast('Karte kopiert'); }
     if (ctrl && e.key.toLowerCase() === 'v' && S.clipboard) { e.preventDefault(); placeInSelected(S.clipboard); }
   });
 }
@@ -735,7 +791,7 @@ function pageAction(act, pi) {
   if (act === 'up' && pi > 0) mutate((pg) => { [pg[pi - 1], pg[pi]] = [pg[pi], pg[pi - 1]]; });
   if (act === 'down' && pi < S.project.pages.length - 1) mutate((pg) => { [pg[pi + 1], pg[pi]] = [pg[pi], pg[pi + 1]]; });
   if (act === 'dup') mutate((pg) => { pg.splice(pi + 1, 0, [...pg[pi]]); });
-  if (act === 'clear') mutate((pg) => { pg[pi] = Array(per).fill(null); });
+  if (act === 'clear') mutate((pg) => { pg[pi] = isBack() ? pg[pi].map(frontId) : Array(per).fill(null); });
   if (act === 'del') {
     mutate((pg) => { pg.splice(pi, 1); });
     if (S.sel && S.sel.p >= S.project.pages.length) S.sel = { p: S.project.pages.length - 1, s: 0 };
@@ -882,7 +938,7 @@ function openCardDetail(id) {
 }
 
 async function deleteCards(ids) {
-  const used = ids.filter((id) => flat().includes(id)).length;
+  const used = ids.filter((id) => usageCounts()[id]).length;
   const ok = await confirmBox('Karten löschen', `${ids.length} Karte(n) endgültig löschen?${used ? ' Sie werden auch aus allen Projekten entfernt.' : ''}`, 'Löschen', true);
   if (!ok) return false;
   const r = await guard(() => api('POST', '/api/cards/delete', { ids }));
@@ -1178,8 +1234,8 @@ async function runMpcImport(xmlFile, images = []) {
     <div class="busy-stats" id="mi-stats" hidden>
       <span>Geladen: <b id="mi-dl">0</b></span><span>Aus der Bibliothek: <b id="mi-re">0</b></span><span>Fehlgeschlagen: <b id="mi-fail">0</b></span>
     </div>
-    <p class="hint">Es werden nur die Vorderseiten geladen, immer im MPC-Fill-Format (Padding MPC); fehlende Bilder
-      kommen von Google Drive. Die Oberfläche bleibt bis zum Ende gesperrt. Abbrechen ist jederzeit möglich –
+    <p class="hint">Geladen werden alle Vorderseiten und die eigenen Rückseiten doppelseitiger Karten (nicht die Standard-Rückseite),
+      immer im MPC-Fill-Format (Padding MPC). Doppelseitige Karten kommen auf die ersten Seiten. Fehlende Bilder kommen von Google Drive. Die Oberfläche bleibt bis zum Ende gesperrt. Abbrechen ist jederzeit möglich –
       bereits geladene Bilder bleiben in der Bibliothek gespeichert.</p>`;
   const closed = modal({
     title: 'MPC-Fill-Bestellung wird importiert', body, blocking: true,
@@ -1207,7 +1263,7 @@ async function runMpcImport(xmlFile, images = []) {
   }
   const showJob = (j) => {
     bar(j.steps_total ? (j.steps_done / j.steps_total) * 100 : 0, j.phase === 'start' || j.phase === 'project');
-    setText('#mi-count', `${j.done} / ${j.total} Karten`);
+    setText('#mi-count', `${j.done} / ${j.total} Bilder`);
     if (!j.cancel) setText('#mi-cur', j.current || ' ');
     if ($('#mi-stats')) $('#mi-stats').hidden = false;
     setText('#mi-dl', j.downloaded || 0);
@@ -1234,7 +1290,7 @@ async function runMpcImport(xmlFile, images = []) {
       });
     }
     if (!cancelled) {
-      setText('#mi-phase', 'Vorderseiten werden geladen …');
+      setText('#mi-phase', 'Kartenbilder werden geladen …');
       bar(0, true);
       setText('#mi-count', ' ');
       setText('#mi-cur', 'Bestellung wird gelesen …');
@@ -1279,7 +1335,7 @@ async function runMpcImport(xmlFile, images = []) {
     toast(`Import fehlgeschlagen: ${job.error}`, 'bad', 9000);
   } else if (job && job.state === 'done') {
     const r = job.result;
-    toast(`${r.placed} Karten in Projekt „${r.project_name}“ – ${r.downloaded} geladen, ${r.reused} aus der Bibliothek`, 'ok', 7000);
+    toast(`${r.placed} Karten in Projekt „${r.project_name}“${r.double_sided ? ` (${r.double_sided} doppelseitig, auf den ersten Seiten)` : ''} – ${r.downloaded} geladen, ${r.reused} aus der Bibliothek`, 'ok', 7000);
   }
   const failed = (job && job.failed) || [];
   const missing = (job && job.result && job.result.missing) || [];
@@ -1287,8 +1343,8 @@ async function runMpcImport(xmlFile, images = []) {
   if (job && job.state === 'done' && (missing.length || upErr.length)) {
     const why = Object.fromEntries(failed.map((f) => [f.name, f.error]));
     modal({
-      title: missing.length ? `${missing.length} Karte(n) fehlen im Projekt` : 'Fehler beim Hochladen',
-      body: `${missing.length ? `<p>Diese Vorderseiten konnten nicht geladen werden:</p>
+      title: missing.length ? `${missing.length} Bild(er) fehlen im Projekt` : 'Fehler beim Hochladen',
+      body: `${missing.length ? `<p>Diese Bilder konnten nicht geladen werden:</p>
         <ul class="desc">${missing.map((m) => `<li><b>${esc(m)}</b>${why[m] ? ` – ${esc(why[m])}` : ''}</li>`).join('')}</ul>` : ''}
         ${upErr.length ? `<p>Beim Hochladen:</p><ul class="desc">${upErr.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
         <p class="hint">Bilder selbst hochladen (Name oder Drive-ID im Dateinamen) und die XML erneut ziehen – vorhandene Bilder werden dann übernommen.</p>`,
@@ -1300,16 +1356,21 @@ async function runMpcImport(xmlFile, images = []) {
 // ------------------------------------------------------------------ PDF & Druck
 function paperKey(lay) { return lay.paper + (lay.borderless ? '-randlos' : ''); }
 
+// Zusatz für Meldungen: welche Blätter die Rückseiten betreffen
+const sheetsTxt = (sheets) => `Blatt ${sheets.join(', ')}`;
+const backSheets = () => S.project.pages.flatMap((pg, i) => (pg.some(backId) ? [i + 1] : []));
+
 async function exportPdf(download) {
   await flushSave();
-  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter() }));
+  const side = S.side;
+  const r = await guard(() => api('POST', `/api/projects/${S.project.id}/pdf`, { calibrated: S.settings.print.use_calibration, printer: curPrinter(), side }));
   if (!r) return;
   if (r.missing.length) toast(`${r.missing.length} Bild(er) fehlen`, 'bad');
   if (download) {
     const a = document.createElement('a');
     a.href = `${r.url}?download=1`; a.download = r.file; document.body.appendChild(a); a.click(); a.remove();
   } else window.open(r.url, '_blank');
-  toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} Karten${S.settings.print.use_calibration ? ' (kalibriert)' : ''}`, 'ok');
+  toast(`PDF erstellt: ${r.pages} Seite(n), ${r.cards} ${side === 'back' ? `Rückseiten, gespiegelt (${sheetsTxt(r.sheets)})` : 'Karten'}${S.settings.print.use_calibration ? ' (kalibriert)' : ''}`, 'ok');
 }
 
 // Wirksame Druckoptionen kurz, z.B. „Papiertyp Glossy · Qualität High“ (Labels wie vom Drucker gemeldet)
@@ -1323,6 +1384,9 @@ function printOptionsSummary(pr) {
 }
 
 async function openPrintDialog(keep = null) {
+  const side = S.side, back = side === 'back';
+  const sheets = backSheets();
+  if (back && !sheets.length) return toast('Keine Karte in diesem Projekt hat eine eigene Rückseite', 'bad');
   await flushSave();
   await loadCalibration();
   const pr = await guard(() => api('GET', `/api/printer?project_id=${S.project.id}&printer=${curPrinter()}`));
@@ -1350,6 +1414,8 @@ async function openPrintDialog(keep = null) {
   }
   if (profActive === 'default') warn += '<div class="alert info">Das Druckprofil ist unkalibriert. Tipp: im Reiter <i>Drucker</i> unter „Kalibrierung“ ein Profil für dieses Papier anlegen.</div>';
   else if (calProf && calProf.paper && calProf.paper !== pkey) warn += `<div class="alert warn">Das Kalibrierprofil „${esc(calProf.name)}“ wurde für „${esc(paperLabel(calProf.paper))}“ angelegt, gedruckt wird auf ${esc(paperLabel(pkey))}.</div>`;
+  if (back) warn = `<div class="alert info"><b>Nur Rückseiten, links ↔ rechts gespiegelt.</b> Die Blätter mit den gedruckten Vorderseiten wie eine Buchseite
+      um die lange Kante wenden (oben bleibt oben) und wieder einlegen. Betrifft <b>${sheetsTxt(sheets)}</b>; Blätter ohne eigene Rückseite werden übersprungen.</div>${warn}`;
   const k = keep || {};
   const pgSel = k.pages ?? '';
   const optTxt = printOptionsSummary(pr);
@@ -1359,14 +1425,14 @@ async function openPrintDialog(keep = null) {
     <div class="form">
       <label>Seiten</label>
       <div class="radio-list" style="margin:0">
-        <label><input type="radio" name="pr-pages" value="" ${pgSel === '' ? 'checked' : ''}> Alle (${S.project.pages.length})</label>
+        <label><input type="radio" name="pr-pages" value="" ${pgSel === '' ? 'checked' : ''}> ${back ? `Alle mit Rückseiten (${sheets.length})` : `Alle (${S.project.pages.length})`}</label>
         <label><input type="radio" name="pr-pages" value="${curPage}" ${pgSel === String(curPage) ? 'checked' : ''}> Aktuelle Seite (${curPage})</label>
         <label><input type="radio" name="pr-pages" value="custom" ${pgSel === 'custom' ? 'checked' : ''}> Auswahl <input type="text" id="pr-custom" placeholder="z.B. 1-3,5" style="width:120px" value="${esc(k.custom || '')}"></label>
       </div>
       <label>Kopien</label><input type="number" id="pr-copies" min="1" max="99" value="${k.copies || 1}">
     </div>`;
   modal({
-    title: `Drucken: ${S.project.name}`, body,
+    title: `${back ? 'Rückseiten drucken' : 'Drucken'}: ${S.project.name}`, body,
     onOpen: (bg, close) => {
       // Eingabe in "Auswahl" wählt die Option auch aus (statt still "Alle" zu drucken)
       const custom = $('#pr-custom', bg);
@@ -1391,7 +1457,7 @@ async function openPrintDialog(keep = null) {
           if (!p) return false;
           const r = await guard(() => api('POST', `/api/projects/${S.project.id}/print`, p));
           if (!r) return false;
-          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} Karten)`, 'ok', 7000);
+          toast(`Druckauftrag ${r.job} an ${r.printer_label} gesendet (${r.pages} Seite(n), ${r.cards} ${back ? 'Rückseiten' : 'Karten'})`, 'ok', 7000);
           refreshPrinterTab();
           return true;
         },
@@ -1409,7 +1475,7 @@ async function openPrintDialog(keep = null) {
       }
     }
     // Kalibrierung und Druckoptionen legt das Druckprofil fest (Server)
-    return { pages, copies: Number($('#pr-copies', bg).value) || 1, calibrated: true, printer: curPrinter() };
+    return { pages, copies: Number($('#pr-copies', bg).value) || 1, calibrated: true, printer: curPrinter(), side };
   }
 }
 
@@ -1985,7 +2051,7 @@ const ACTIONS = {
     if (!name) return;
     await flushSave();
     const p = await guard(() => api('POST', '/api/projects', { name }));
-    if (p) { await loadProjects(); setProject(p); S.sel = { p: 0, s: 0 }; S.history = []; renderEditor(); }
+    if (p) { await loadProjects(); setProject(p); S.sel = { p: 0, s: 0 }; S.history = []; S.side = 'front'; renderEditor(); }
   },
   'project-rename': async () => {
     const name = await prompt('Projekt umbenennen', 'Name', S.project.name);
@@ -2015,10 +2081,20 @@ const ACTIONS = {
     if (!await confirmBox('Nach Name sortieren', `Alle ${n} Karten dieses Projekts alphabetisch sortieren? Lücken und leere Seiten werden dabei geschlossen. (Strg+Z macht es rückgängig)`, 'Sortieren')) return;
     mutate(() => {
       const ids = flat().filter(Boolean);
-      ids.sort((a, b) => (S.cardMap[a]?.name || '').localeCompare(S.cardMap[b]?.name || '', 'de', { numeric: true, sensitivity: 'base' }));
+      ids.sort((a, b) => (S.cardMap[frontId(a)]?.name || '').localeCompare(S.cardMap[frontId(b)]?.name || '', 'de', { numeric: true, sensitivity: 'base' }));
       S.project.pages = fromFlat(ids);
     });
     toast('Nach Name sortiert', 'ok');
+  },
+  // Karten mit eigener Rückseite auf die ersten Seiten, sonst gleiche Reihenfolge
+  'sort-double': () => {
+    const ids = flat().filter(Boolean);
+    const dbl = ids.filter(backId);
+    if (!dbl.length) return toast('Keine Karte in diesem Projekt hat eine eigene Rückseite');
+    const pages = fromFlat([...dbl, ...ids.filter((x) => !backId(x))]);
+    if (JSON.stringify(pages) === snapshot()) return toast('Doppelseitige Karten liegen schon vorne');
+    mutate(() => { S.project.pages = pages; });
+    toast(`${dbl.length} doppelseitige Karte(n) nach vorne sortiert – Strg+Z macht es rückgängig`, 'ok');
   },
   'clear-all': async () => { if (await confirmBox('Alles leeren', 'Alle Slots dieses Projekts leeren? (Strg+Z macht es rückgängig)', 'Leeren', true)) mutate(() => { S.project.pages = []; }); },
   'import-mpcfill': openMpcImport,

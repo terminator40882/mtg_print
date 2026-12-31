@@ -209,6 +209,51 @@ def geometry(layout: dict, margins: dict | None = None) -> dict:
     }
 
 
+def mirror_geometry(geo: dict) -> dict:
+    """Seite für den Rückseitendruck: links <-> rechts gespiegelt, oben/unten bleibt gleich.
+
+    Das Blatt wird wie eine Buchseite über die senkrechte Achse gewendet. Die Reihenfolge der
+    Slots bleibt (Slot i = Rückseite von Slot i der Vorderseite), nur ihre Position wechselt.
+    """
+    out = deepcopy(geo)
+    pw = geo["page_w"]
+    for s in out["slots"]:
+        s["x"] = pw - s["x"] - s["w"]
+        s["col"] = geo["cols"] - 1 - s["col"]
+        s["bleed"]["l"], s["bleed"]["r"] = s["bleed"]["r"], s["bleed"]["l"]
+        s["back"] = True  # quer liegende Karten: andersherum drehen, damit oben auf oben liegt
+    g, m = out["grid"], out["margins"]
+    g["x"] = pw - g["x"] - g["w"]
+    m["l"], m["r"] = m["r"], m["l"]
+    out["cuts_x"] = sorted(round(pw - x, 4) for x in geo["cuts_x"])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Slots: "<Karten-ID>" oder "<Karten-ID>|<Karten-ID der eigenen Rückseite>" (doppelseitige Karte).
+# Ohne zweiten Teil hat die Karte die Standard-Rückseite. Weil beides in einem Wert steckt, bleibt
+# die Rückseite beim Verschieben, Kopieren, Sortieren und Umbrechen immer bei ihrer Karte.
+# ---------------------------------------------------------------------------
+SLOT_SEP = "|"
+
+
+def split_slot(slot: str | None) -> tuple[str | None, str | None]:
+    """(Vorderseite, eigene Rückseite oder None)"""
+    front, _, back = (slot or "").partition(SLOT_SEP)
+    return front or None, (back or None) if front else None
+
+
+def join_slot(front: str | None, back: str | None = None) -> str | None:
+    if not front:
+        return None
+    return f"{front}{SLOT_SEP}{back}" if back else front
+
+
+def double_sided_first(slots: list[str | None]) -> list[str]:
+    """Karten mit eigener Rückseite nach vorne, sonst gleiche Reihenfolge; Lücken entfallen."""
+    return sorted((s for s in slots if s), key=lambda s: split_slot(s)[1] is None)
+
+
 def reflow(pages: list[list], per_page: int) -> list[list]:
     """Slots auf eine neue Seitengröße umbrechen (Reihenfolge bleibt erhalten)."""
     flat = [s for p in pages for s in p]
