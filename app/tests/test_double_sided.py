@@ -124,6 +124,14 @@ def test_order_backs_ignore_cardback_and_follow_slots():
     assert [(f["id"], b and b["id"]) for f, b in mpcfill.card_sequence(order)] == [("F1", "R1"), ("F1", "R2"), ("F2", None)]
 
 
+def test_other_common_cardback_is_not_an_own_back():
+    """Gewöhnlicher Kartenrücken, der nicht dem <cardback> entspricht, steht in der XML je Slot unter <backs>."""
+    order = mpcfill.parse_order(b"""<order><fronts><card><id>F1</id><slots>0,1,2</slots><name>A.png</name></card></fronts>
+      <backs><card><id>P1</id><slots>0,2</slots><name>Proxy the Gathering.jpg</name><query>b:proxy gathering</query></card>
+      <card><id>R1</id><slots>1</slots><name>Bog.jpg</name><query>boggart bog</query></card></backs><cardback>CB</cardback></order>""")
+    assert [b and b["id"] for _, b in mpcfill.card_sequence(order)] == [None, "R1", None]
+
+
 def test_import_same_name_on_both_sides_is_not_mixed_up(monkeypatch):
     """Liegt nur die Vorderseite in der Bibliothek, darf sie nicht wegen des Namens zur Rückseite werden."""
     from test_api import _wait_job

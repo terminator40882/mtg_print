@@ -143,8 +143,10 @@ def download_drive_image(drive_id: str, dest_dir: Path, timeout: float = 60) -> 
 
 
 def own_backs(order: dict) -> list[dict]:
-    """Rückseiten doppelseitiger Karten – ohne die Standard-Rückseite (Cardback) der Bestellung."""
-    return [e for e in order["backs"] if e["slots"] and not (e["id"] and e["id"] == order["cardback"])]
+    """Rückseiten doppelseitiger Karten – ohne Standard-Rückseiten: das Cardback der Bestellung und
+    andere gewöhnliche Kartenrücken (MPC-Fill sucht sie mit dem Präfix ``b:``)."""
+    return [e for e in order["backs"] if e["slots"] and not e["query"].lower().startswith("b:")
+            and not (e["id"] and e["id"] == order["cardback"])]
 
 
 def card_sequence(order: dict) -> list[tuple[dict, dict | None]]:

@@ -280,7 +280,7 @@ wählen) – das genügt:
   Bilder bleiben in der Bibliothek gespeichert (jedes Bild wird sofort gesichert; laufende
   Downloads bzw. ein schon übertragenes Paket werden noch fertig gespeichert).
 - Geladen werden alle **Vorderseiten** und die **eigenen Rückseiten doppelseitiger Karten** – die
-  Standard-Rückseite (Cardback) nicht – und immer im **MPC-Fill-Format**
+  Standard-Rückseite (Cardback und andere normale Kartenrücken, Suche `b:…`) nicht – und immer im **MPC-Fill-Format**
   (Padding „MPC“), auch Bilder aus der Bibliothek, die dazu gehören.
 - Bilder, die schon in der Bibliothek liegen (Drive-ID oder Name im Dateinamen), werden
   übernommen; alle anderen lädt der Server von Google Drive (4 gleichzeitig, mit Wiederholung).
